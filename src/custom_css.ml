@@ -65,7 +65,15 @@ let apply () =
         window.quick-info-window, window.completion { border: 1px solid @insensitive_fg_color; border-radius: 8px; }
         window.quick-info-window box, window.completion box { margin: 3px; }
         window.quick-info-window separator, window.completion separator { background-color: @insensitive_fg_color; }
-
+        notebook#messages #tab-close-button {
+          padding: 0px;
+          margin: 0px;
+          min-width: 0px;
+          min-height: 0px;
+        }
+        notebook#messages > header > tabs > tab {
+          padding: 1px 5px 3px 5px;
+        }
 
       |} (*bg_sel_color*))
     end#as_css_provider

@@ -141,8 +141,6 @@ end
 
 module Icon = struct
   let update_otherwidgets_icon pref =
-    Otherwidgets_config.app_icon :=
-      (fun () -> if pref.theme_is_dark then Logo.Dark.oe else Logo.Light.oe);
     Otherwidgets_config.icon_path :=
       (fun () -> if pref.theme_is_dark then Logo.Dark.path else Logo.Light.path)
 

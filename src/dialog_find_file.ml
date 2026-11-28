@@ -52,7 +52,7 @@ let help = "<small>Press \"<tt>Ctrl+Return</tt>\" to toggle open/close; press \"
 (** create *)
 let create ?(all=true) ~(editor : Editor.editor) ~roots () =
   let title                = if all then "Find File" else "Select File" in
-  let window               = GWindow.window ~title ~icon:(??? Logo.oe) ~height:500 ~modal:true ~decorated:false ~position:`CENTER_ALWAYS ~border_width:2 ~show:false () in
+  let window               = GWindow.window ~title ~height:500 ~modal:true ~decorated:false ~position:`CENTER_ALWAYS ~border_width:2 ~show:false () in
   let _                    = Gmisclib.Window.GeometryMemo.add ~key:"dialog-find-file" ~window Preferences.geometry_memo in
   let _                    = window#set_skip_taskbar_hint true in
   let _                    = window#set_skip_pager_hint true in

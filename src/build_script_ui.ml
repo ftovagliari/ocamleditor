@@ -89,7 +89,7 @@ class widget ~project ?packing () =
     (b0, "") :: bb
   in
   let _ = GMisc.label ~packing:cbox#add () in
-  let spinner = GMisc.image ~file:(Icon.get_themed_filename "spinner_16.gif") ~show:false ~packing:cbox#pack () in
+  let spinner = GMisc.spinner ~active:false ~packing:cbox#pack () in
   (*  *)
   object (self)
     inherit GObj.widget vbox#as_widget
@@ -106,7 +106,7 @@ class widget ~project ?packing () =
           let filename = Filename.temp_file "build" ".tmp" in
           let mkcallback name butt () =
             if butt#active then begin
-              spinner#misc#show();
+              spinner#start();
               self#save ~tmp:filename ~filename:entry_filename#text ();
               let text = ref "" in
               let process_in = Spawn.loop (fun ic -> text := !text ^ (input_line ic) ^ "\n") in
@@ -114,7 +114,7 @@ class widget ~project ?packing () =
               | Some ex -> Printf.eprintf "File \"build_script_ui.ml\": %s\n%s\n%!" (Printexc.to_string ex) (Printexc.get_backtrace())
               | _ ->
                   if !text <> help#buffer#get_text () then GtkThread.sync help#buffer#set_text !text;
-                  Gmisclib.Idle.add ~prio:300 spinner#misc#hide;
+                  Gmisclib.Idle.add ~prio:300 spinner#stop;
               end "ocaml" [| filename; name; "-help" |] |> ignore;
             end
           in
@@ -158,7 +158,7 @@ class widget ~project ?packing () =
 
     method private choose_file () =
       let window = GWindow.file_chooser_dialog
-          ~action:`SAVE ~icon:(??? Logo.oe)
+          ~action:`SAVE
           ~title:text_filename
           ~position:`CENTER ~modal:true ~show:false ()
       in
@@ -178,7 +178,7 @@ class widget ~project ?packing () =
 
 let window ~project () =
   let window = GWindow.window ~title:"Generate Build Script"
-      ~modal:true ~border_width:8 ~position:`CENTER ~icon:(??? Logo.oe) ~show:false () in
+      ~modal:true ~border_width:8 ~position:`CENTER ~show:false () in
   Gmisclib.Window.GeometryMemo.add ~key:"dialog-build-script" ~window Preferences.geometry_memo;
   let vbox = GPack.vbox ~spacing:8 ~packing:window#add () in
   let widget = new widget ~project ~packing:vbox#add () in

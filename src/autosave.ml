@@ -103,8 +103,7 @@ let recover () =
   end table;
   let files = List.map (fun x -> true, x) (List.rev !files) in
   if files <> [] then begin
-    let dialog = GWindow.dialog ~position:`CENTER ~border_width:5
-        ~icon:(??? Logo.oe) ~modal:true ~title:"Auto Recovery" () in
+    let dialog = GWindow.dialog ~position:`CENTER ~border_width:5 ~modal:true ~title:"Auto Recovery" () in
     let checklist = new Checklist.checklist ~packing:dialog#vbox#add files in
     dialog#vbox#set_spacing 5;
     dialog#add_button_stock `OK `OK;

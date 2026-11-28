@@ -17,11 +17,11 @@
 ; INFO: target "ocamleditor": required library "ocamlcommon" resolved to dune library "compiler-libs.common".
 ; INFO: target "ocamleditor": depends on "oebuild", which is not a library; a dune stanza cannot depend on it. Generation rules establish the ordering instead.
 ; INFO: target "ocamleditor": depends on "prepare-build", which is not a library; a dune stanza cannot depend on it. Generation rules establish the ordering instead.
-; WARNING: target "ocamleditor": unknown dependency ids 19, 16, 22, 17, 18; ignored.
+; WARNING: target "ocamleditor": unknown dependency ids 19, 16, 22, 10, 17, 18; ignored.
 ; INFO: target "ocamleditor-lib": package "compiler-libs" is not a dune library name; using "compiler-libs.common".
 ; INFO: target "ocamleditor-lib": depends on "oebuild", which is not a library; a dune stanza cannot depend on it. Generation rules establish the ordering instead.
 ; INFO: target "ocamleditor-lib": depends on "prepare-build", which is not a library; a dune stanza cannot depend on it. Generation rules establish the ordering instead.
-; WARNING: target "ocamleditor-lib": unknown dependency id 28; ignored.
+; WARNING: target "ocamleditor-lib": unknown dependency ids 10, 28; ignored.
 
 ; target "prepare-build" / task "err_lexer.ml"
 (rule
@@ -168,7 +168,6 @@
  (libraries
   common
   gmisclib
-  icons
   ocamleditor_lib
   oebuildlib
   otherwidgets
@@ -199,7 +198,6 @@
  (libraries
   common
   gmisclib
-  icons
   oebuildlib
   otherwidgets
   atdgen-runtime

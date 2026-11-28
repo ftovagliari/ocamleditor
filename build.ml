@@ -3497,8 +3497,8 @@ let targets = [
     compilation_native   = true;
     toplevel_modules     = "ocamleditor.ml";
     package              = "atdgen-runtime,cairo2,compiler-libs,curl,dynlink,inotify,lablgtk3,ocp-indent.lib,odoc-parser,ppx_deriving.show,str,unix,xml-light,yojson";
-    search_path          = "gmisclib common icons otherwidgets oebuild"; (* -I *)
-    required_libraries   = "ocamlcommon gmisclib common icons otherwidgets oebuildlib ocamleditor_lib";
+    search_path          = "gmisclib common otherwidgets oebuild"; (* -I *)
+    required_libraries   = "ocamlcommon gmisclib common otherwidgets oebuildlib ocamleditor_lib";
     compiler_flags       = "-w -s-y-x-m -g";
     linker_flags         = "-g";
     thread               = true;
@@ -3543,36 +3543,6 @@ let targets = [
     external_tasks       = [];
     restrictions         = [];
     dependencies         = [];
-    show                 = false;
-  };
-  
-  (* 1 *)
-  "icons", {
-    descr                = "";
-    num                  = 0;
-    id                   = 10;
-    output_name          = "icons/icons";
-    target_type          = Library;
-    compilation_bytecode = true;
-    compilation_native   = true;
-    toplevel_modules     = "icons/logo.ml";
-    package              = "lablgtk3";
-    search_path          = "common icons"; (* -I *)
-    required_libraries   = "";
-    compiler_flags       = "-g";
-    linker_flags         = "-g";
-    thread               = false;
-    vmthread             = false;
-    pp                   = "";
-    inline               = None;
-    nodep                = false;
-    dontlinkdep          = false;
-    dontaddopt           = false;
-    library_install_dir  = ""; (* Relative to the Standard Library Directory *)
-    other_objects        = "";
-    external_tasks       = [];
-    restrictions         = [];
-    dependencies         = [4];
     show                 = false;
   };
   
@@ -3707,7 +3677,7 @@ let targets = [
     compilation_native   = true;
     toplevel_modules     = "ocamleditor_lib.ml";
     package              = "atdgen-runtime,cairo2,compiler-libs,curl,dynlink,inotify,lablgtk3,ocp-indent.lib,odoc-parser,ppx_deriving.show,str,unix,xml-light,yojson";
-    search_path          = "gmisclib common icons otherwidgets oebuild "; (* -I *)
+    search_path          = "gmisclib common otherwidgets oebuild "; (* -I *)
     required_libraries   = "";
     compiler_flags       = "-w -s-y-x-m -g";
     linker_flags         = "-g";
@@ -3737,8 +3707,8 @@ let targets = [
     compilation_native   = false;
     toplevel_modules     = "ocamleditor.ml";
     package              = "atdgen-runtime,cairo2,compiler-libs,curl,dynlink,inotify,lablgtk3,ocp-indent.lib,odoc-parser,ppx_deriving.show,str,unix,xml-light,yojson";
-    search_path          = "gmisclib common icons otherwidgets oebuild "; (* -I *)
-    required_libraries   = "ocamlcommon gmisclib common icons otherwidgets oebuildlib ocamleditor_lib";
+    search_path          = "gmisclib common otherwidgets oebuild "; (* -I *)
+    required_libraries   = "ocamlcommon gmisclib common otherwidgets oebuildlib ocamleditor_lib";
     compiler_flags       = "-w -s-y-x-m -g";
     linker_flags         = "-g";
     thread               = true;

@@ -63,11 +63,11 @@ class widget ~project ?packing () =
         rend_target#set_properties [`TEXT target.Target.name];
         rend_show#set_properties [`ACTIVATABLE target.Target.visible];
         match target.Target.target_type with
-        | Target.Executable -> rend_pixbuf#set_properties [`VISIBLE true; `TEXT Icon_set.target_executable; `XALIGN 0.0]
-        | Target.Library -> rend_pixbuf#set_properties [`VISIBLE true; `TEXT Icon_set.target_library; `XALIGN 0.0]
-        | Target.Plugin -> rend_pixbuf#set_properties [`VISIBLE true; `TEXT Icon_set.target_plugin; `XALIGN 0.0]
-        | Target.Pack -> rend_pixbuf#set_properties [`VISIBLE true; `TEXT Icon_set.target_library; `XALIGN 0.0]
-        | Target.External -> rend_pixbuf#set_properties [`VISIBLE true; `TEXT Icon_set.target_external; `XALIGN 0.0]
+        | Target.Executable -> rend_pixbuf#set_properties [`VISIBLE true; `MARKUP Icon_set.target_executable; `XALIGN 0.0]
+        | Target.Library -> rend_pixbuf#set_properties [`VISIBLE true; `MARKUP Icon_set.target_library; `XALIGN 0.0]
+        | Target.Plugin -> rend_pixbuf#set_properties [`VISIBLE true; `MARKUP Icon_set.target_plugin; `XALIGN 0.0]
+        | Target.Pack -> rend_pixbuf#set_properties [`VISIBLE true; `MARKUP Icon_set.target_library; `XALIGN 0.0]
+        | Target.External -> rend_pixbuf#set_properties [`VISIBLE true; `MARKUP Icon_set.target_external; `XALIGN 0.0]
       end;
       (*vc_install_task#set_cell_data_func rend_install_task begin fun model row ->
         let target = model#get ~row ~column:col_target in

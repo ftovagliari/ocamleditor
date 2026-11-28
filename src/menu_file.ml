@@ -75,7 +75,7 @@ let register ~browser =
         ~resizable:false
         ~type_hint:`DIALOG
         ~position:`CENTER ~border_width:8
-        ~icon:(??? Logo.oe) ~title:"Open Remote File..." ~modal:true ~show:false ()
+        ~title:"Open Remote File..." ~modal:true ~show:false ()
     in
     Gmisclib.Window.GeometryMemo.add ~key:"dialog-remote-edit" ~window Preferences.geometry_memo;
     let vbox = GPack.vbox ~spacing:8 ~packing:window#add () in

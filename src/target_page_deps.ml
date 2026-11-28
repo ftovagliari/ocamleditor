@@ -119,7 +119,7 @@ class widget ~target_list ?packing () =
           self#update_targets ();
           let window = GWindow.window ~modal:true ~type_hint:`DIALOG
               ~title:"Select one or more targets"
-              ~icon:(??? Logo.oe) ~height:300 ~width:300 ~position:`CENTER
+              ~height:300 ~width:300 ~position:`CENTER
               ~show:false ()
           in
           Gmisclib.Window.GeometryMemo.add ~key:"dialog-target-deps" ~window Preferences.geometry_memo;

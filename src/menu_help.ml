@@ -27,7 +27,7 @@ open Preferences
 
 (** system_properties *)
 let system_properties () =
-  let window = GWindow.window ~icon:(??? Logo.oe) ~title:"System Properties" ~position:`CENTER ~modal:true ~resizable:true ~show:false () in
+  let window = GWindow.window ~title:"System Properties" ~position:`CENTER ~modal:true ~resizable:true ~show:false () in
   let text = Glib.Convert.locale_to_utf8 (System_properties.to_string ()) in
   let buffer = GText.buffer ~text () in
   let vbox = GPack.vbox ~spacing:0 ~border_width:0 ~packing:window#add () in
@@ -55,7 +55,6 @@ let about () =
       ~modal:true
       ~width:310
       ~position:`CENTER
-      ~icon:(??? Logo.oe)
       ~name:About.program_name
       ~version:About.version
       ~copyright:About.copyright
