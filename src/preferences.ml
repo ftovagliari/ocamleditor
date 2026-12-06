@@ -115,23 +115,11 @@ let preferences = new GUtil.variable default_values
 
 let geometry_memo = Gmisclib.Window.GeometryMemo.create ~filename:Oe_config.geometry_memo_filename ()
 
-module Themes = struct
+module Theme = struct
   let (//) = Filename.concat
   let (!!) = Filename.dirname
 
-  let directory =
-    [
-      Some ((!! (!! Sys.executable_name)) // "share" // "themes");
-      (try Some ((Sys.getenv "HOME") // ".themes") with Not_found -> None);
-      Some "/usr/share/themes";
-    ]
-    |> List.filter_map Fun.id
-    |> List.find_opt Sys.file_exists
-
-  let avail_themes =
-    match directory with
-    | Some dir when Sys.file_exists dir -> List.sort compare (Array.to_list (Sys.readdir dir))
-    | _ -> []
+  let directory = match Gtk_theme.theme_search_dirs() with [] -> None | dirs -> Some dirs
 
   let is_dark_theme (widget : GObj.widget) =
     let fg_normal = widget#misc#style#fg `NORMAL |> Color.rgb_of_gdk |> Color.avg in
@@ -268,9 +256,9 @@ let load () =
     Printf.printf "File \"%s\" not found, using defaults.\n%!" settings_filename;
   end;
   begin
-    match Themes.avail_themes with
+    match Gtk_theme.get_installed_themes () with
     | [] ->
-        preferences#get.theme <- None;
+        preferences#get.theme <- "";
         preferences#get.theme_is_dark <- false;
     |  _-> ()
   end;
@@ -283,7 +271,7 @@ let reset_defaults () =
   preferences#set default_values;
   save()
 
-let _ =
+let init () =
   let wrong_filename = Filename.concat App_config.ocamleditor_user_home "settings.new.json" in
   if Sys.file_exists wrong_filename then Sys.rename wrong_filename settings_filename;
   load()

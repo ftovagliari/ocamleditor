@@ -74,11 +74,11 @@ class preferences ~editor () =
       editor#show_global_gutter#set Preferences.preferences#get.editor_show_global_gutter;
       begin
         match Preferences.preferences#get.theme with
-        | Some theme as new_theme when new_theme <> None && new_theme <> initial_gtk_theme ->
-            Gtk_theme.set_theme ~theme ~context:self#misc#pango_context ();
-        | Some theme as new_theme when new_theme <> None && new_theme = initial_gtk_theme ->
+        | new_theme when new_theme <> "" && new_theme <> initial_gtk_theme ->
+            Gtk_theme.set_theme new_theme
+        | new_theme when new_theme <> "" && new_theme = initial_gtk_theme ->
             if initial_general_font <> Preferences.preferences#get.font then
-              Gtk_theme.set_theme ~theme ~context:self#misc#pango_context ();
+              Gtk_theme.set_theme new_theme
         | _ -> self#reset_theme();
       end;
 
@@ -102,7 +102,9 @@ class preferences ~editor () =
       | _ -> ()
 
     method private reset_theme () =
-      Gtk_theme.set_theme ?theme:initial_gtk_theme ~context:self#misc#pango_context ()
+      Gtk_theme.set_theme initial_gtk_theme;
+      Preferences.preferences#get.Settings_t.theme <- initial_gtk_theme;
+      Preferences.save()
 
     method private create ?(idle=true) title row  (page : string -> ?packing:(GObj.widget -> unit) -> unit -> page) =
       model#set ~row ~column title;

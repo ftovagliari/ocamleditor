@@ -768,8 +768,6 @@ class view ~(outline : Oe.outline) ~(source_view : Ocaml_text.view) ?packing () 
         `SELECTED, `NAME ?? (pref.outline_color_sel_fg);
         `ACTIVE,   `NAME ?? (pref.outline_color_act_fg);
       ];
-      let style_outline, apply_outline = Gtk_theme.get_style_outline pref in
-      GtkMain.Rc.parse_string (style_outline ^ "\n" ^ apply_outline);
       let base_font = pref.editor_base_font in
       code_font_family <-
         String.sub base_font 0 (Option.value (String.rindex_opt base_font ' ') ~default:(String.length base_font));

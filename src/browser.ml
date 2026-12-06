@@ -29,18 +29,16 @@ open Preferences
 open Option_syntax
 
 class browser window =
-  (* signals *)
   let startup                            = new startup () in
   let project_history_changed            = new project_history_changed () in
   let project_opened                     = new project_opened () in
   let project_closed                     = new project_closed () in
-  (*  *)
-  (* Packing *)
   let vpaned = Option.get !Messages.vpaned in
   let hpaned = Option.get !Messages.hpaned in
   let lhpaned = GPack.paned `HORIZONTAL () in
   let editor = new Editor.editor () in
-  let menubarbox = GPack.hbox ~spacing:0 () in
+  let headerbar = GPack.header_bar ~title:window#title ~show_close_button:true () in
+  let menubarbox = GPack.hbox ~spacing:0 ~show:false () in
   (* Menubar icon displayed full-screen mode *)
   let window_title_menu_icon = GBin.event_box ~packing:menubarbox#pack ~show:false () in
   let icon = Gtk_util.label_icon ~width:35 ~height:32 Icon_set.title_bar ~packing:window_title_menu_icon#add in
@@ -48,7 +46,7 @@ class browser window =
   let _ = icon#set_xpad 3 in
   let _ = window_title_menu_icon#set_visible_window false in
   (* Menubar *)
-  let menubar = GMenu.menu_bar ~border_width:0 ~packing:menubarbox#add () in
+  let menubar = GMenu.menu_bar ~border_width:0 () in
   let cursor = Gdk.Cursor.create `ARROW in
   let _ = menubar#event#connect#motion_notify  ~callback:begin fun _ ->
       Gdk.Window.set_cursor menubar#misc#window cursor;
@@ -63,9 +61,12 @@ class browser window =
   let label_project_name = GMisc.label ~markup:"" ~xpad:5 ~packing:ebox_project_name#add () in
   (* Status bar *)
   let statusbar = new Statusbar.widget () in
+  let themebar = new Statusbar.themebar ~packing:(statusbar#pack ~from:`START) () in
+  let _ = GMisc.separator `HORIZONTAL ~packing:(statusbar#pack ~from:`START) () in
   let opambar = new Statusbar.opambar ~packing:(statusbar#pack ~from:`END) () in
   let _ = GMisc.separator `HORIZONTAL ~packing:(statusbar#pack ~from:`END) () in
   let gitbar = new Statusbar.gitbar ~packing:(statusbar#pack ~from:`END) () in
+  let _ = GMisc.separator `HORIZONTAL ~packing:(statusbar#pack ~from:`END) () in
   let membar = new Graph.uss_histogram ~packing:(statusbar#pack ~from:`END) ~enabled:preferences#get.Settings_t.memory_graph () in
   let _ =
     if Oe_config.unify_statusbars then
@@ -135,14 +136,6 @@ class browser window =
             mva_toolbar    = true;
             mva_tabbar     = true;
             mva_messages   = false;
-            mva_fullscreen = false;
-            mva_decorated  = false;
-          });
-      `FIRST, (fun () -> {
-            mva_menubar    = true(*Preferences.preferences#get.Preferences.pref_max_view_1_menubar*);
-            mva_toolbar    = Preferences.preferences#get.max_view_1_toolbar;
-            mva_tabbar     = Preferences.preferences#get.max_view_1_tabbar;
-            mva_messages   = Preferences.preferences#get.max_view_1_messages;
             mva_fullscreen = false;
             mva_decorated  = false;
           });
@@ -418,7 +411,7 @@ class browser window =
       match current_project#get with
       | Some proj ->
           let projectname = proj.Prj.name in
-          [projectname; " - "; filename]
+          [filename;  " \xe2\x80\x94 "; projectname]
           |> String.concat ""
           |> window#set_title;
       | _ ->
@@ -426,7 +419,7 @@ class browser window =
 
     val mutable busy = false
 
-    method set_maximized_view (view : [ `FIRST | `NONE | `SECOND ]) =
+    method set_maximized_view (view : [ `NONE | `SECOND ]) =
       let mb = menubar_visible#get in
       let tb = toolbar_visible#get in
       let tab = tabbar_visible#get in
@@ -457,20 +450,6 @@ class browser window =
       in
       begin
         match view with
-        | `FIRST when maximized_view_action = `NONE ->
-            save_default();
-            let first = (List.assoc `FIRST maximized_view_actions) () in
-            self#menubar_visible#set first.mva_menubar;
-            self#toolbar_visible#set first.mva_toolbar;
-            self#tabbar_visible#set first.mva_tabbar;
-            if (Messages.vmessages())#visible then ((Messages.vmessages())#set_visible first.mva_messages);
-            if first.mva_fullscreen then
-              self#set_fullscreen first.mva_fullscreen
-            else begin
-              window#set_decorated first.mva_decorated;
-              if not first.mva_decorated then toolbox#misc#show()
-            end;
-            maximized_view_action <- `FIRST;
         | `SECOND when maximized_view_action = `NONE ->
             save_default();
             let second = (List.assoc `SECOND maximized_view_actions) () in
@@ -488,25 +467,17 @@ class browser window =
                     p#margin_manager#build();
                     GtkBase.Widget.queue_draw p#view#as_widget;
                     false) |> ignore);
-        | `FIRST when maximized_view_action = `SECOND ->
-            reset_default();
-            self#set_maximized_view view
-        | `SECOND when maximized_view_action = `FIRST -> reset_default();
-        | `FIRST when maximized_view_action = `FIRST ->
-            reset_default();
-            self#set_maximized_view `SECOND;
         | `SECOND when maximized_view_action = `SECOND ->
             reset_default();
-            self#set_maximized_view `FIRST;
-        | `NONE when maximized_view_action = `FIRST -> reset_default();
+            self#set_maximized_view `NONE;
         | `NONE when maximized_view_action = `SECOND -> reset_default();
         | `NONE when maximized_view_action = `NONE -> ()
         | _ -> assert false
       end;
       editor#with_current_page (fun p -> p#view#misc#grab_focus())
 
-    method set_fullscreen want_fullscreen =
-      if want_fullscreen && (not is_fullscreen) then begin
+    method set_fullscreen is_fullscreen_request =
+      if is_fullscreen_request && (not is_fullscreen) then begin
         (* pref_max_view_fullscreen = "Prefer fullscreen over maximize window" *)
         let prefer_maximized_window = not Preferences.preferences#get.max_view_prefer_fullscreen in
         if prefer_maximized_window then window#maximize() else window#fullscreen();
@@ -514,20 +485,25 @@ class browser window =
         window_title_menu_icon#misc#show();
         vbox_menu_buttons#misc#show();
         menubar#misc#set_name "oe_menubar";
+        menubar#misc#reparent menubarbox#coerce;
         menubarbox#set_child_packing ~expand:false ~fill:false menubar#coerce;
+        menubarbox#reorder_child menubar#coerce ~pos:1;
+        menubarbox#misc#show();
         toolbox#misc#show();
-      end else if (not want_fullscreen) && is_fullscreen then begin
+      end else if (not is_fullscreen_request) && is_fullscreen then begin
         window_title_menu_icon#misc#hide();
         vbox_menu_buttons#misc#hide();
         menubar#misc#set_name "";
+        menubar#misc#reparent headerbar#coerce;
         menubarbox#set_child_packing ~expand:true ~fill:true menubar#coerce;
+        menubarbox#misc#hide();
         toolbox#misc#hide();
         window#unfullscreen();
         window#unmaximize();
         window#set_decorated true;
       end;
       self#set_title ();
-      is_fullscreen <- want_fullscreen;
+      is_fullscreen <- is_fullscreen_request;
 
     method set_menu_item_nav_history_sensitive () =
       let back, forward, last = editor#location_history_is_empty () in
@@ -792,6 +768,8 @@ class browser window =
       end |> ignore
 
     method private pack_main_layout () =
+      window#set_titlebar headerbar#coerce;
+      headerbar#pack_start menubar#coerce;
       vpaned#pack1 lhpaned#coerce;
       lhpaned#set_position Preferences.preferences#get.outline_width;
       lhpaned#misc#set_property "wide-handle" (`BOOL true);
@@ -802,9 +780,6 @@ class browser window =
       vbox#add vpaned#coerce;
       vbox#pack statusbar#coerce
 
-    (* Sidebar con i pannelli Files e Outline (ne è visibile uno alla volta; nessuno nasconde la sidebar).
-       Restituisce il pannello Files, la funzione che mostra l'outline della pagina corrente
-       e quella che aggiorna la visibilità della sidebar. *)
     method private create_sidebar () =
       let files_panel = new File_panel.widget ~editor () in
       let sidebar = GPack.notebook ~tab_pos:`BOTTOM ~show_border:false ~packing:lhpaned#pack1 () in
@@ -830,6 +805,7 @@ class browser window =
       current_project#connect#changed ~callback:begin fun project ->
         files_panel#set_root (Option.map (fun p -> p.Prj.local.Prj.root) project)
       end |> ignore;
+      sidebar#goto_page 1;
       (files_panel, show_current_outline, update_sidebar)
 
     method private load_current_project () =
@@ -917,9 +893,6 @@ class browser window =
               end else if keyval = GdkKeysyms._j then begin
                 editor#with_current_page Margin_fold.expand_all;
                 true
-              end else if keyval = GdkKeysyms._Escape then begin
-                self#set_maximized_view `NONE;
-                true
               end else false
             in
             (* TODO: Lablgtk3 issue, flash_message *)
@@ -982,7 +955,7 @@ class browser window =
       (* Editor: toolbar and title follow the editor state *)
       let update_toolbar_save () =
         let idle = Gmisclib.Idle.add ~prio:300 in
-        (* [sensitive] è una funzione perché va valutata dentro l'idle, non prima *)
+        toolbar#tool_save_all;
         let set_custom_button_sensitive kind sensitive =
           idle begin fun () ->
             find_custom_button kind

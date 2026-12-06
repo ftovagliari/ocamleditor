@@ -69,7 +69,7 @@ type settings = {
   ~tab_label_type                  <ocaml default="1" mutable> : int;
   ~tab_pos                         <ocaml default="`TOP" mutable> : [TOP | RIGHT | BOTTOM | LEFT];
   ~tab_vertical_text               <ocaml default="false" mutable> : bool;
-  ~theme                           <ocaml default="None" mutable> : string option;
+  ~theme                           <ocaml default="\"\"" mutable> : string;
   ~theme_is_dark                   <ocaml default="false" mutable> : bool;
   ~vmessages_height                <ocaml default="300" mutable> : int;
 

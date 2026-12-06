@@ -131,7 +131,7 @@ module Timeout = struct
     table := info :: !table;
     tid
 
-  let add_once ~ms ~callback:f = add ~ms ~callback:(fun () -> f(); false)
+  let add_once name ~ms ~callback:f = add name ~ms ~callback:(fun () -> f(); false) |> ignore
 
   let remove tid =
     GMain.Timeout.remove tid;

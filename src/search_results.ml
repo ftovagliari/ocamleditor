@@ -61,8 +61,7 @@ class widget ~editor(* : Editor.editor)*) ?packing () =
   let vbox              = GPack.vbox ?packing () in
   let paned             = GPack.paned `HORIZONTAL ~packing:vbox#add () in
   (* Toolbar *)
-  let toolbar           = GButton.toolbar ~style:`ICONS ~orientation:`HORIZONTAL ~packing:vbox#pack () in
-  let _                 = toolbar#set_icon_size `MENU in
+  let toolbar           = GButton.toolbar ~orientation:`HORIZONTAL ~packing:vbox#pack () in
   let button_stop       = GButton.tool_button ~packing:toolbar#insert () in
   let _                 = button_stop#set_label_widget (Gtk_util.label_icon ~color:"red" Icon_set.search_stop)#coerce in
   let _                 = GButton.separator_tool_item ~packing:toolbar#insert () in
@@ -175,6 +174,7 @@ class widget ~editor(* : Editor.editor)*) ?packing () =
     val mutable signal_lines_selection_changed = None
 
     initializer
+      toolbar#misc#style_context#add_class "search-results-toolbar";
       ignore (button_detach#connect#clicked ~callback:(fun () -> self#detach button_detach));
       ignore (button_remove#connect#clicked ~callback:self#remove_entry);
       ignore (button_stop#connect#clicked ~callback:(fun () -> canceled <- true));
@@ -317,7 +317,7 @@ class widget ~editor(* : Editor.editor)*) ?packing () =
         end lines
       in
       let parse = Lexical_markup.parse Preferences.preferences#get in
-      List.iter begin fun (lnum, line, line_locs) ->
+      locations_in_lines |> List.iter begin fun (lnum, line, line_locs) ->
         (*Printf.printf "%d: %s\n%!" lnum line;*)
         let ranges = ranges_of_locations line_locs in
         let markup = parse ~highlights:ranges line in
@@ -335,7 +335,7 @@ class widget ~editor(* : Editor.editor)*) ?packing () =
         let len = match line_locs with Offset x -> List.length x | Mark x -> List.length x in
         if len > 1 then model_lines#set ~row ~column:col_matches_num
             (Some (String.concat "" ["<i>"; (string_of_int len); "</i>"]))
-      end locations_in_lines;
+      end;
       List.length locations_in_lines
 
     method private lines_selection_changed ?(focus=false) () =
@@ -357,8 +357,10 @@ class widget ~editor(* : Editor.editor)*) ?packing () =
                         match line_locs with
                         | Offset _ ->
                             entry.locations <- self#create_marks ~buffer:buffer#as_gtext_buffer ~locations:entry.locations;
-                            model_lines#clear(); (* TODO Crashed here *)
+                            signal_lines_selection_changed |> Option.iter view_lines#selection#misc#handler_block;
+                            model_lines#clear();
                             ignore (self#set_locations entry);
+                            signal_lines_selection_changed |> Option.iter view_lines#selection#misc#handler_unblock;
                             view_lines#selection#select_path path;
                         | Mark ((_, buffer, mark_start, mark_stop) :: _) ->
                             let old = page#view#options#mark_occurrences in
@@ -367,7 +369,7 @@ class widget ~editor(* : Editor.editor)*) ?packing () =
                             if not is_deleted then begin
                               let start = buffer#get_iter (`MARK mark_start) in
                               let stop = buffer#get_iter (`MARK mark_stop) in
-                              buffer#select_range start stop; (* TODO Crashed here *)
+                              buffer#select_range start stop;
                               page#ocaml_view#scroll_aligned start;
                               editor#goto_view page#view;
                               page#view#options#set_mark_occurrences old;

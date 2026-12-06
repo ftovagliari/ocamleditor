@@ -404,7 +404,10 @@
       "name": "ocamleditor",
       "default": true,
       "build_task": "<COMPILE>",
-      "env": [ [ true, "OCAMLEDITORPARAM=debug=2" ] ]
+      "env": [
+        [ true, "OCAMLEDITORPARAM=debug=2" ],
+        [ false, "G_DEBUG=fatal-warnings" ]
+      ]
     }
   ],
   "build_script": {

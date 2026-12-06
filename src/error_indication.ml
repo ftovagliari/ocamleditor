@@ -59,6 +59,10 @@ class manager (view : Ocaml_text.view) =
     val mutable flag_underline = Preferences.preferences#get.editor_err_underline
     val mutable flag_tooltip = Preferences.preferences#get.editor_err_tooltip
     val mutable flag_gutter = Preferences.preferences#get.editor_err_gutter
+    val mutable warning_underline_shadow = ?? Oe_config.warning_underline_shadow
+    val mutable warning_underline_color = ?? Oe_config.warning_underline_color
+    val mutable error_underline_shadow = ?? Oe_config.error_underline_shadow
+    val mutable error_underline_color = ?? Oe_config.error_underline_color
     val mutable tag_error = tag_error
     val mutable tag_warning = tag_warning
     val mutable tag_warning_unused = tag_warning_unused
@@ -362,17 +366,17 @@ class manager (view : Ocaml_text.view) =
             set_line_attributes drawable ~width ~style:`SOLID ~join:`MITER ();
             let f = self#draw_underline drawable top bottom x0 y0 in
             (* Underline warnings *)
-            set_foreground drawable (?? Oe_config.warning_underline_shadow);
+            set_foreground drawable warning_underline_shadow;
             List.iter (f width) tag_warning_bounds;
-            set_foreground drawable (?? Oe_config.warning_underline_color);
+            set_foreground drawable warning_underline_color;
             List.iter (f 0) tag_warning_bounds;
             (* Underline errors *)
             begin
               match Oe_config.error_underline_mode with
               | `CUSTOM ->
-                  set_foreground drawable (?? Oe_config.error_underline_shadow);
+                  set_foreground drawable error_underline_shadow;
                   List.iter (f width) tag_error_bounds;
-                  set_foreground drawable (?? Oe_config.error_underline_color);
+                  set_foreground drawable error_underline_color;
                   List.iter (f 0) tag_error_bounds;
               | _ -> ()
             end;
@@ -382,6 +386,12 @@ class manager (view : Ocaml_text.view) =
       end else false
 
     initializer
+      Preferences.preferences#connect#changed ~callback:begin fun _ ->
+        warning_underline_shadow <- ?? Oe_config.warning_underline_shadow;
+        warning_underline_color <- ?? Oe_config.warning_underline_color;
+        error_underline_shadow <- ?? Oe_config.error_underline_shadow;
+        error_underline_color <- ?? Oe_config.error_underline_color;
+      end |> ignore;
       self#set_phase();
       self#set_flag_underline flag_underline;
       (* Hide tooltip *)

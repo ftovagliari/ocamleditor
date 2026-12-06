@@ -122,7 +122,6 @@ class widget ~page ?packing () =
   let sw             = GBin.scrolled_window ~shadow_type:`IN ~hpolicy:`AUTOMATIC ~vpolicy:`AUTOMATIC ~packing:pane#add1 () in
   let model          = GTree.list_store cols in
   let view           = GTree.view ~model ~headers_clickable:true ~packing:sw#add () in
-  let _              = Gaux.may !Gtk_theme.find_text_output_font_condensed ~f:view#misc#modify_font_by_name in
   let _              = view#selection#set_mode `MULTIPLE in
   let _              = view#append_column vc_rev in
   let _              = view#append_column vc_date in

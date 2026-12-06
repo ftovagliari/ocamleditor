@@ -9,7 +9,7 @@ class monitor (window : GWindow.window) =
     initializer
       let is_visible = window#visible in
       window#show();
-      is_initial_theme_dark <- Preferences.Themes.is_dark_theme window#coerce;
+      is_initial_theme_dark <- Preferences.Theme.is_dark_theme window#coerce;
       if not is_visible then window#misc#hide();
       is_current_theme_dark#set is_initial_theme_dark;
       (* Get notified if GTK theme changes from outside *)
@@ -17,9 +17,10 @@ class monitor (window : GWindow.window) =
         self#update_preferences();
         is_restart_required <- (is_current_theme_dark#get <> is_initial_theme_dark);
       end |> ignore;
-      window#misc#connect#style_set ~callback:begin fun () ->
+      window#misc#connect#after#style_set ~callback:begin fun () ->
         (* style_set is signaled multiple times on single theme change *)
-        is_current_theme_dark#set (Preferences.Themes.is_dark_theme window#coerce)
+        Gmisclib.Timeout.add_once "" ~ms:600 ~callback:(fun () ->
+            is_current_theme_dark#set (Preferences.Theme.is_dark_theme window#coerce)) |> ignore;
       end |> ignore;
       window#event#connect#focus_in ~callback:begin fun ev ->
         if is_restart_required then begin

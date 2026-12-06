@@ -1,5 +1,6 @@
 open Printf
 open Preferences
+open Utils
 
 let default_font_size =
   let font = preferences#get.Settings_j.font in
@@ -204,6 +205,29 @@ class editorbar ~view ?packing () =
     method button_toggle_whitespace = button_toggle_whitespace
   end
 
+class themebar ?packing () =
+  let avail_themes = "" :: Gtk_theme.get_installed_themes () in
+  let combo, _ = GEdit.combo_box_text ~strings:avail_themes ?packing () in
+  let select_current_theme () =
+    combo#set_active (
+      match Gtk_theme.get_current_theme() with
+      | "" -> 0
+      | name -> (try ListExt.pos name avail_themes with Not_found -> 0))
+  in
+  object (self)
+    initializer
+      Preferences.preferences#connect#changed ~callback:(fun _ -> select_current_theme ()) |> ignore;
+      combo#misc#style_context#add_class "statusbar-button";
+      select_current_theme ();
+      combo#connect#changed ~callback:begin fun () ->
+        let theme = try List.nth avail_themes combo#active with Invalid_argument _ -> "" in
+        Gtk_theme.set_theme theme;
+        Preferences.preferences#get.Settings_t.theme <- theme;
+        Preferences.preferences#get.Settings_t.theme_is_dark <- (Preferences.Theme.is_dark_theme combo#misc#toplevel);
+        Preferences.save()
+      end |> ignore;
+  end
+
 class opambar ?switch ?packing () =
   let box = GPack.hbox ~spacing:8 ?packing () in
   let button_switch = create_button ~packing:box#add "" in
@@ -282,7 +306,7 @@ class widget ?packing () =
   let ebox = GBin.event_box ~border_width:0 ?packing () in
   let box = GPack.hbox ~spacing:1 ~border_width:0 ~packing:ebox#add () in
   (*let statusbar = GMisc.statusbar (*~spacing:1*) ~border_width:0 ~packing:ebox#add () in*)
-  let editorbar_placeholder = GBin.alignment ~packing:(box#pack ~from:`START ~expand:true ~fill:true) () in
+  let editorbar_placeholder = GBin.alignment ~packing:(box#pack ~from:`START ~expand:true ~fill:true) (*~show:Oe_config.unify_statusbars*) () in
   let _ = GMisc.separator `VERTICAL ~packing:(box#pack ~expand:false) () in
   let spinner = GMisc.spinner ~width:20 ~packing:box#pack () in
   let _ = GMisc.separator `VERTICAL ~packing:(box#pack ~expand:false) () in
@@ -290,6 +314,7 @@ class widget ?packing () =
   object (self)
     inherit GObj.widget ebox#as_widget
     initializer
+      ebox#set_visible_window false;
       self#set_custom_style();
       ebox#misc#toplevel#misc#connect#after#style_set
         ~callback:(fun () -> Gmisclib.Idle.add ~prio:300 self#set_custom_style) |> ignore

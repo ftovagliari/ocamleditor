@@ -39,10 +39,6 @@ class "GtkTextView" style "s1"
   let above, below = pref.editor_pixels_lines in
   view#set_pixels_above_lines above;
   view#set_pixels_below_lines below;
-  let color = if pref.editor_bg_color_theme
-    then `COLOR (view#misc#style#base `NORMAL)
-    else (`NAME pref.editor_bg_color_user)
-  in
   (*view#mark_occurrences_manager#mark();*)
   view#options#set_mark_occurrences
     (pref.editor_mark_occurrences_enabled,
@@ -60,10 +56,7 @@ class "GtkTextView" style "s1"
   view#options#set_show_dot_leaders pref.editor_dot_leaders;
   view#options#set_current_line_border_enabled pref.editor_current_line_border;
   view#options#set_text_color (ColorOps.name_of_gdk (Preferences.editor_tag_color "lident"));
-  let default_bg_color =
-    if pref.editor_bg_color_theme then ?? (Preferences.default_values.editor_bg_color_user)
-    else ?? (pref.editor_bg_color_user);
-  in
+  let default_bg_color = ?? (pref.editor_bg_color_user) in
   view#options#set_base_color default_bg_color;
   let editor_tags = pref.editor_tags in
   if pref.editor_highlight_current_line then begin

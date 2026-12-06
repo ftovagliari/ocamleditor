@@ -1,158 +1,65 @@
-(*
+let getenv_nonempty name =
+  match Sys.getenv_opt name with
+  | Some v when v <> "" -> Some v
+  | _ -> None
 
-  OCamlEditor
-  Copyright (C) 2010-2014 Francesco Tovagliari
+let xdg_data_home () =
+  match getenv_nonempty "XDG_DATA_HOME" with
+  | Some v -> v
+  | None ->
+      (match getenv_nonempty "HOME" with
+       | Some h -> Filename.concat h ".local/share"
+       | None -> "")
 
-  This file is part of OCamlEditor.
-
-  OCamlEditor is free software: you can redistribute it and/or modify
-  it under the terms of the GNU General Public License as published by
-  the Free Software Foundation, either version 3 of the License, or
-  (at your option) any later version.
-
-  OCamlEditor is distributed in the hope that it will be useful,
-  but WITHOUT ANY WARRANTY; without even the implied warranty of
-  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-  GNU General Public License for more details.
-
-  You should have received a copy of the GNU General Public License
-  along with this program. If not, see <http://www.gnu.org/licenses/>.
-
-*)
-
-
-open Printf
-module ColorOps = Color
-
-(* Condensed font for the file list in the search results pane. None is default font. (`STRETCH `CONDENSED doesn't work) *)
-let find_text_output_font_condensed : string option ref = ref None
-let set_find_text_output_font_condensed context =
-  find_text_output_font_condensed :=
-    try Some (List.find (Gtk_util.try_font context) [(*"Arial Narrow"; *)"Arial"; "Helvetica"; "Sans"])
-    with Not_found -> None
-
-let get_style_outline (pref : Settings_t.settings) =
-  let open Preferences in
-  let base_color = ?? (pref.outline_color_nor_bg) in
-  let even, odd =
-    match pref.outline_color_alt_rows with
-    | None -> base_color, base_color
-    | Some x -> base_color, (ColorOps.name (ColorOps.set_value x (`NAME base_color)))
+let theme_search_dirs () =
+  let legacy =
+    match getenv_nonempty "HOME" with
+    | Some h -> [Filename.concat h ".themes"]
+    | None -> []
   in
-  sprintf "
-          style \"outline-treestyle\" {
-            GtkTreeView::even-row-color = \"%s\"
-            GtkTreeView::odd-row-color = \"%s\"
-          }" even odd,
-  "widget \"*.outline_treeview\" style \"outline-treestyle\""
+  let xdg_user =
+    let base = xdg_data_home () in
+    if base = "" then [] else [Filename.concat base "themes"]
+  in
+  let xdg_data =
+    let raw =
+      match getenv_nonempty "XDG_DATA_DIRS" with
+      | Some v -> v
+      | None -> "/usr/local/share:/usr/share"
+    in
+    String.split_on_char ':' raw
+    |> List.filter (fun d -> d <> "")
+    |> List.map (fun d -> Filename.concat d "themes")
+  in
+  let system_dirs = ["/usr/share/themes"] in
+  legacy @ xdg_user @ xdg_data @ system_dirs
 
-let set_theme ?theme ~context () =
-  let pref = Preferences.preferences#get in
-  let styles = {|
-style "oe-tooltip" {
-  bg[NORMAL] = "#FFE375"
-  fg[NORMAL] = "#000000"
-}
-style "oe_menubar" {
-  ythickness = 0
-  GtkMenuBar::shadow-type = none
-  GtkMenuBar::internal-padding = 0
-}
-style "menubar-button" {
-  GtkButton::child-displacement-x = 1
-  GtkButton::child-displacement-y = 1
-  GtkButton::inner-border = { 0, 0, 0, 0 }
-  xthickness = 0
-  ythickness = 5
-}
-style "outline-button" {
-  GtkButton::child-displacement-x = 1
-  GtkButton::child-displacement-y = 1
-  GtkButton::inner-border = { 0, 0, 0, 0 }
-  xthickness = 0
-  ythickness = 0
-}
-style "menubar-button-arrow" {
-  GtkButton::child-displacement-x = 1
-  GtkButton::child-displacement-y = 1
-  GtkButton::inner-border = { 3, 3, 2, 2 }
-  xthickness = 0
-  ythickness = 0
-}
-style "window-button" {
-  GtkButton::child-displacement-x = 0
-  GtkButton::child-displacement-y = 0
-  GtkButton::inner-border = { 6,6,6,6 }
-  xthickness = 0
-  ythickness = 0
-}
-style "gitbutton" {
-  GtkButton::image-spacing = 8
-  xthickness = 0
-  ythickness = 0
-}
-style "oe-statusbar" {
-  fg[NORMAL] = @selected_fg_color
-}
-style "small-button" {
-  GtkButton::child-displacement-x = 0
-  GtkButton::child-displacement-y = 0
-  GtkButton::inner-border = { 0, 0, 0, 0 }
-  xthickness = 0
-  ythickness = 0
-}
-  |} in
-  let patterns = {|
-widget "*.smallbutton" style "small-button"
-widget "*.menubarbutton.*" style "menubar-button"
-widget "*.outlinebutton.*" style "outline-button"
-widget "*.windowbutton" style "window-button"
-widget "*.menubar_button_arrow" style "menubar-button-arrow"
-widget "*.oe_menubar" style:highest "oe_menubar"
-#widget "gtk-tooltip*" style "oe-tooltip"
-widget "*.gitbutton" style:highest "gitbutton"
-widget "*.statusbar.*" style:highest "oe-statusbar"
-  |} in
-  let styles_targetlist, patterns_targetlist =
-    let open Preferences in
-    match Oe_config.targetlist_alternating_row_colors with
-    | None -> "", ""
-    | Some x ->
-        let base_color = (?? (pref.editor_bg_color_user)) in
-        sprintf "\
-         style \"targetlist-treestyle\" {
-            GtkTreeView::even-row-color = \"%s\"
-            GtkTreeView::odd-row-color = \"%s\"
-          }" base_color (ColorOps.name (ColorOps.set_value x (`NAME base_color))),
-        "widget \"*.targetlist_treeview\" style \"targetlist-treestyle\""
-  in
-  let gtk_font_name =
-    match String.trim pref.font with
-    | "" ->
-        begin
-          try
-            let family, size = List.find (fun (n, _) -> Gtk_util.try_font context n) ["Sans", 9] in
-            let font_name = sprintf "%s %d" family size in
-            pref.font <- font_name;
-            Preferences.save();
-            sprintf "gtk-font-name = \"%s\"" font_name;
-          with Not_found -> ""
-        end;
-    | x -> sprintf "gtk-font-name = \"%s\"" x
-  in
-  let styles_outline, patterns_outline = get_style_outline pref in
-  let rc =
-    String.concat "\n" [
-      styles; styles_outline; styles_targetlist;
-      patterns; patterns_outline; patterns_targetlist;
-      "gtk-button-images = 0";
-      "gtk-double-click-time = 500";
-      "gtk-double-click-distance = 10";
-      "gtk-tooltip-timeout=100";
-      gtk_font_name;
-    ]
-  in
-  GtkMain.Rc.parse_string rc;
-  set_find_text_output_font_condensed context
-;;
+let is_gtk3_theme dir =
+  Sys.file_exists (Filename.concat dir "gtk-3.0/gtk.css")
+
+let get_installed_themes () =
+  let acc = ref [] in
+  theme_search_dirs ()
+  |> List.iter begin fun base ->
+    if Sys.file_exists base && Sys.is_directory base then
+      Array.iter begin fun entry ->
+        let full = Filename.concat base entry in
+        if Sys.file_exists full && Sys.is_directory full && is_gtk3_theme full
+        then
+          if not (List.mem entry !acc) then acc := entry :: !acc
+      end (Sys.readdir base)
+  end;
+  List.sort String.compare !acc
+
+let get_current_theme () =
+  match Sys.getenv_opt "GTK_THEME" with
+  | Some theme -> theme
+  | _ ->
+      let settings = GSettings.get_default () in
+      GSettings.theme_name settings
+
+let set_theme name =
+  let settings = GSettings.get_default () in
+  GSettings.set_theme_name settings name
+
 

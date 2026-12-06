@@ -194,6 +194,11 @@ class widget ~(editor : Editor.editor) ?packing () =
       end root
 
     initializer
+      let update_preferences _ =
+        view#misc#modify_font_by_name (Preferences.preferences#get.Settings_t.editor_completion_font);
+      in
+      update_preferences();
+      Preferences.preferences#connect#changed ~callback:update_preferences |> ignore;
       button_refresh#misc#style_context#add_class "outline-button";
       button_collapse#misc#style_context#add_class "outline-button";
       view#connect#row_expanded ~callback:begin fun row _ ->

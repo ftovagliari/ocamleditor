@@ -49,12 +49,16 @@ let install_fonts () =
 
 (** main *)
 let main () = begin
-  Unix.putenv "LC_MESSAGES" "C";
-  let open Preferences in
-  let _locale = GtkMain.Main.init ~setlocale:false () in
+  (*Unix.putenv "LC_MESSAGES" "C";*)
+  GMain.Main.init () |> ignore;
   let start splashscreen =
     Messages.vpaned := Some (GPack.paned `VERTICAL ());
     Messages.hpaned := Some (GPack.paned `HORIZONTAL ());
+    Preferences.init ();
+    let pref = Preferences.preferences#get in
+    if String.trim pref.Settings_t.theme <> "" then
+      Gtk_theme.set_theme pref.Settings_t.theme;
+    Text_tag.init();
     let window = GWindow.window
         ~title:About.program_name
         ~position:`CENTER
@@ -82,8 +86,6 @@ let main () = begin
     Gaux.may splashscreen ~f:(fun w ->
         w#event#connect#button_press ~callback:(fun _ -> close_splashscreen w; false) |> ignore;
         w#set_transient_for window#as_window);
-    Gtk_theme.set_theme ~context:window#misc#pango_context ();
-    let _ = new Theme.monitor window in
     let browser = Browser.create window in
     (* Before browser initialization *)
     browser#connect#startup ~callback:begin fun () ->
@@ -91,6 +93,7 @@ let main () = begin
       Custom_css.apply();
       Sys.chdir (Filename.dirname Sys.executable_name);
       Project_json.init();
+      new Theme.monitor window |> ignore;
     end |> ignore;
     browser#connect#after#startup ~callback:begin fun () ->
       Gaux.may (browser#editor#get_page `ACTIVE) ~f:(fun page -> page#view#misc#grab_focus());

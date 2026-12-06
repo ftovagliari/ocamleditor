@@ -29,7 +29,6 @@ let register ~browser =
     (fun () -> let m = Messages.vmessages() in m#set_visible (not m#visible));
   reg "hmessages" "Messages (right pane)" ~checked:(fun () -> (Messages.hmessages())#visible)
     (fun () -> let m = Messages.hmessages() in m#set_visible (not m#visible));
-  reg "compact_mode" "Compact Mode" (fun () -> browser#set_maximized_view `FIRST);
   reg "fullscreen" "Fullscreen" ~accels:[[], _F11] (fun () -> browser#set_maximized_view `SECOND);
   reg "restore_layout" "Restore Default Layout [Ctrl+K Esc]" (fun () -> browser#set_maximized_view `NONE);
   reg "remove_messages" "Remove All Messages" ~accels:[[`CONTROL; `SHIFT], _m]
@@ -68,7 +67,7 @@ let create ~browser ~group =
   let is_ocaml_source = register ~browser in
   Menu_builder.create ~group ~label:"View" Menu_builder.[
       item "view.toolbar"; item "view.tabbar"; item "view.sidebar"; item "view.messages"; item "view.hmessages";
-      sub "Appearance" [item "view.compact_mode"; item "view.fullscreen"; item "view.restore_layout"];
+      item "view.fullscreen"; 
       separator;
       item "view.remove_messages";
       separator;

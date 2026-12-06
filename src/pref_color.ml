@@ -170,7 +170,6 @@ class pref_color title ?packing () =
             (* The font preferred by the user, rather than the default one (although they
                are the same initially, they become different when "Reset Page Defaults" is performed) *)
             editor_base_font = preferences#get.editor_base_font;
-            editor_bg_color_theme = base.editor_bg_color_theme;
             editor_bg_color_user =
               C.new_themed_color (button_default_bg#color |> ColorOps.name_of_gdk) base.editor_bg_color_user;
             editor_ocamldoc_paragraph_bgcolor_1 =

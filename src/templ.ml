@@ -149,7 +149,7 @@ let apply ~project (view : Ocaml_text.view) (templ : Templates.t) =
     (*view#matching_delim();*)
     let start, stop =
       match view#current_matching_tag_bounds with
-      | [a,_; _,d] ->
+      | [_,a; d,_] ->
           (buffer#get_iter_at_mark (`MARK a)), (buffer#get_iter_at_mark (`MARK d))
       | _ -> (buffer#get_iter_at_mark (`MARK mark_begin)), ((buffer#get_iter_at_mark (`MARK mark_end)))
     in

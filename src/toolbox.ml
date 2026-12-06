@@ -26,7 +26,7 @@ open Printf
 
 type icon = P of GdkPixbuf.pixbuf | S of GtkStock.id | L of string * string option | N
 
-type kind = B | BM | M | I
+type kind = B | BM | M | I | SB of string * string option * (Split_button.split_button -> unit)
 
 type 'a item = {
   id                         : int;
@@ -67,7 +67,7 @@ let specs ~browser =
     (fun _ -> browser#dialog_file_new()),
     None;
 
-    200,  `OPEN_FILE,      B, L (Icon_set.toolbar_open_file, Some "#FFA500"), "Open File...",
+    200,  `OPEN_FILE,      B, L (Icon_set.toolbar_open_file, None), "Open File...",
     (fun _ -> editor#dialog_file_open ()),
     None;
 
@@ -75,7 +75,7 @@ let specs ~browser =
     (fun _ -> Gaux.may ~f:editor#save (editor#get_page `ACTIVE)),
     None;
 
-    400,  `SAVE_ALL,       B, L (Icon_set.toolbar_save_all, Some "#1E90FF" ), "Save All",
+    400,  `SAVE_ALL,       SB (Icon_set.toolbar_save_all, Some "#1E90FF", browser#toolbar#save_all_menu browser), N, "Save All",
     (fun _ -> browser#save_all ()),
     None;
 
@@ -132,15 +132,15 @@ let specs ~browser =
     browser#project_clean,
     None;
 
-    1800, `CLEAN,          BM, L (Icon_set.toolbar_clean, None), "Clean...",
+    1800, `CLEAN,          SB (Icon_set.toolbar_clean, None, browser#toolbar#clean_menu browser), N, "Clean...",
     (fun () -> browser#toolbar#clean_current browser),
-    Some (browser#toolbar#clean_menu browser);
+    None;
 
     1850, `SEP,            I, N, "", ignore, None;
 
-    1900, `COMPILE,        BM, L (Icon_set.toolbar_compile, None), "Compile...",
+    1900, `COMPILE,        SB (Icon_set.toolbar_compile, None, browser#toolbar#compile_menu browser), N, "Compile...",
     (fun () -> browser#toolbar#compile_current browser),
-    Some (browser#toolbar#compile_menu browser);
+    None;
 
     2000, `BUILD,          BM, L (Icon_set.toolbar_build, None), "Build...",
     (fun () -> browser#toolbar#build_current browser),
@@ -207,6 +207,12 @@ let create_tool ~(toolbox : GPack.box) item =
   in
   match item.kind with
   | I -> (GMisc.separator `VERTICAL ~packing:toolbox#pack ())#coerce
+  | SB (glyph, color, callback) ->
+      let tool = Split_button.button ~label:(Gtk_util.label_icon glyph) ~packing:toolbox#pack () in
+      color |> Option.iter (fun color -> tool#label#misc#modify_fg [`NORMAL, `NAME color]);
+      tool#connect#clicked ~callback:(fun () -> Gmisclib.Idle.add item.tool_callback) |> ignore;
+      tool#connect#popup ~callback:(fun () -> callback tool) |> ignore;
+      tool#coerce
   | BM ->
       let tool = Gmisclib.Button.button_menu ~relief:`NONE ~spacing:0 ~packing:toolbox#pack () in
       Gaux.may image ~f:(fun image -> tool#set_image image#coerce);

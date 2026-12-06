@@ -27,14 +27,15 @@ open Utils
 (** pref_view *)
 class pref_view title ?packing () =
   let vbox                  = GPack.vbox ~spacing ?packing () in
-  (* Theme selection disabled as this is done from desktop environment settings. *)
-  let has_themes            = false && Preferences.Themes.directory <> None in
+  let change_theme_enabled  = true in
   let align                 = create_align ~vbox () in
   let box                   = GPack.vbox ~spacing:row_spacings ~packing:align#add () in
   let table                 = GPack.table ~col_spacings ~row_spacings ~packing:box#add () in
-  let _                     = GMisc.label ~markup:"Theme\n<span size='small'>(requires restart)</span>:" ~xalign ~packing:(table#attach ~top:0 ~left:0 ~expand:`NONE) ~show:has_themes () in
-  let combo_theme, _        = GEdit.combo_box_text ~strings:Preferences.Themes.avail_themes ~packing:(table#attach ~top:0 ~left:1 ~expand:`X) ~show:has_themes () in
-  let check_splash          = GButton.check_button ~label:"Display splash screen" ~packing:box#pack () in
+  let _                     = GMisc.label ~markup:"Theme\n<span size='small'>(requires restart)</span>:"
+      ~xalign ~packing:(table#attach ~top:0 ~left:0 ~expand:`NONE) ~show:change_theme_enabled () in
+  let avail_themes          = "" :: Gtk_theme.get_installed_themes () in
+  let combo_theme, _        = GEdit.combo_box_text ~strings:avail_themes ~packing:(table#attach ~top:0 ~left:1 ~expand:`X) ~show:change_theme_enabled () in
+  let check_splash          = GButton.check_button ~label:"Display splash screen" ~packing:vbox#pack () in
   let align                 = create_align ~title:"Tabs" ~vbox () in
   let table                 = GPack.table ~col_spacings ~row_spacings ~packing:align#add () in
   let _                     = GMisc.label ~text:"Orientation:" ~xalign ~packing:(table#attach ~top:0 ~left:0 ~expand:`NONE) () in
@@ -95,7 +96,7 @@ class pref_view title ?packing () =
     val mutable combo_theme_changed_id = None
 
     method private check_is_dark_theme () =
-      is_dark_theme#set (Preferences.Themes.is_dark_theme self#coerce)
+      is_dark_theme#set (Preferences.Theme.is_dark_theme self#coerce)
 
     initializer
       is_dark_theme#connect#changed ~callback:begin fun _ ->
@@ -110,39 +111,40 @@ class pref_view title ?packing () =
         callback();*)
       self#misc#connect#style_set ~callback:begin fun () ->
         (* style_set is signaled multiple times on single theme change *)
-        self#check_is_dark_theme();
+        Gmisclib.Timeout.add_once "" ~ms:600 ~callback:self#check_is_dark_theme;
       end |> ignore;
-      match Preferences.Themes.directory with
+      match Preferences.Theme.directory with
       | Some _ ->
           combo_theme_changed_id <-
             Some begin
               combo_theme#connect#changed ~callback:begin fun () ->
                 (* Preview new theme and... *)
                 let theme = self#get_theme_name() in
-                Gtk_theme.set_theme ?theme ~context:self#misc#pango_context ();
+                Gtk_theme.set_theme theme;  (* NOT SUPPORTED *)
                 Manual_reset_event.wait dark_theme_transition |> ignore;
                 (* ... editor colors *)
                 let open Settings_t in
-                let ltags, prop =
+                (*let ltags, prop =
                   Preferences.preferences#get.editor_tags |> List.map (fun t -> t.Settings_t.name, t) |> List.split in
-                (*Lexical.tags := ltags;
+                  Lexical.tags := ltags;
                   Lexical.colors := prop;*)
                 (* Setting preferences refreshes editor pages *)
                 Preferences.preferences#set {
                   Preferences.preferences#get with
                   timestamp = Unix.gettimeofday();
-                  theme = theme;
+                  theme;
                   theme_is_dark = is_dark_theme#get;
-                }
+                };
               end
             end
       | _ -> ()
 
     method private get_theme_name () =
-      try Some (List.nth Preferences.Themes.avail_themes combo_theme#active) with Invalid_argument _ -> None
+      try List.nth avail_themes combo_theme#active with Invalid_argument _ -> ""
 
     method write pref =
-      Preferences.Themes.directory |> Option.iter begin fun _ ->
+      let open Settings_t in
+      Preferences.Theme.directory |> Option.iter begin fun _ ->
         pref.theme <- self#get_theme_name();
         Manual_reset_event.wait dark_theme_transition |> ignore;
         pref.theme_is_dark <- is_dark_theme#get;
@@ -172,14 +174,15 @@ class pref_view title ?packing () =
         Gmisclib.Window.GeometryMemo.set_delayed Preferences.geometry_memo pref.Preferences.pref_geometry_delayed;*)
 
     method read pref =
+      let open Settings_t in
       (* Avoid to apply theme with the initial value *)
       combo_theme_changed_id |> Option.iter combo_theme#misc#handler_block;
-      Option.iter
-        (fun _ -> combo_theme#set_active (
-             match pref.theme with
-             | Some name -> (try ListExt.pos name Preferences.Themes.avail_themes with Not_found -> -1)
-             | _ -> -1))
-        Preferences.Themes.directory;
+      Preferences.Theme.directory |> Option.iter begin fun _ ->
+        combo_theme#set_active (
+          match Gtk_theme.get_current_theme() with
+          | "" -> 0
+          | name -> (try ListExt.pos name avail_themes with Not_found -> 0))
+      end;
       combo_theme_changed_id |> Option.iter combo_theme#misc#handler_unblock;
       check_splash#set_active pref.splashscreen_enabled;
       combo_orient#set_active (match pref.tab_pos, pref.tab_vertical_text with

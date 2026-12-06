@@ -550,7 +550,8 @@ class editor () =
         in
         page#status_modified_icon#set_label label;
         page#status_modified_icon#misc#set_tooltip_text tooltip;
-        image#set_label (Gtk_util.tab_close_icon ~modified ());
+        let active = Option.exists (fun p -> p#get_oid = page#get_oid) (self#get_page `ACTIVE) in
+        image#set_label (Gtk_util.tab_close_icon ~modified ~active ());
         modified_changed#call ()
       end |> ignore;
       let undo = page#buffer#undo in
@@ -565,15 +566,14 @@ class editor () =
       let ebox = GBin.event_box () in
       ebox#misc#set_property "visible-window" (`BOOL (not is_in_src_path));
       let button_close = GButton.button ~relief:`NONE () in
-      let is_active () =
-        Option.exists (fun p -> p#get_oid = page#get_oid) (self#get_page `ACTIVE)
-      in
       let show_resting () =
+        let active = Option.exists (fun p -> p#get_oid = page#get_oid) (self#get_page `ACTIVE) in
         let modified = page#buffer#modified in
-        image#set_label
+        image#set_label (Gtk_util.tab_close_icon ~modified ~active ())
+        (*image#set_label
           (if is_active () || modified
            then Gtk_util.tab_close_icon ~modified ()
-           else "")
+           else "")*)
       in
       let show_hover hover = image#set_label (Gtk_util.tab_close_icon ~hover ()) in
       let connect signal f = signal ~callback:(fun _ -> f (); false) |> ignore in

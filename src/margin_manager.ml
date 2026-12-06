@@ -57,10 +57,7 @@ class manager ?(overview_ruler_mode=Separated) (view : GText.view) =
     method private set_pref pref =
       let open Settings_j in
       line_color := `NAME (?? (pref.editor_right_margin_color));
-      bg_color := `NAME begin
-          if pref.editor_bg_color_theme then ?? (Preferences.default_values.editor_bg_color_user)
-          else ?? (pref.editor_bg_color_user)
-        end;
+      bg_color := `NAME (?? (pref.editor_bg_color_user));
       self#get LINE_NUMBERS |> Option.iter begin fun m_line_num ->
         m_line_num#set_is_visible pref.editor_show_line_numbers;
       end;

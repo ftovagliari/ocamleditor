@@ -177,9 +177,9 @@ let try_font context family =
     true
   with Gpointer.Null -> false
 
-let label_icon ?(width=20) ?(height=16) ?(font_name="OCamlEditor") ?(font_size="larger") ?color ?packing icon =
+let label_icon ?width ?height ?(font_name="OCamlEditor") ?(font_size="larger") ?color ?packing icon =
   let markup = Printf.sprintf "<span size='%s'>%s</span>" font_size icon in
-  let label = GMisc.label ~xalign:0.5 ~yalign:0.5 ~xpad:0 ~ypad:0 ~width ~height ~markup ?packing () in
+  let label = GMisc.label ~xalign:0.5 ~yalign:0.5 ~xpad:0 ~ypad:0 ?width ?height ~markup ?packing () in
   label#misc#modify_font_by_name font_name;
   color |> Option.iter (fun color -> label#misc#modify_fg [`NORMAL, `NAME color]);
   label#misc#modify_fg [`INSENSITIVE, `NAME "#808080"];
@@ -211,16 +211,17 @@ class button_icon ?label ?(icon="") ?(icon_spacing=3) ?icon_width ?icon_height ?
 
 (** Cell renderer that draws a glyph of the icon font ([Icon_set]); set the glyph through the [TEXT] property
     (or map the "text" attribute to a string column). *)
-let cell_renderer_icon ?(xalign=0.0) ?(xpad=0) () =
-  GTree.cell_renderer_text [`FAMILY "OCamlEditor"; `XALIGN xalign; `XPAD xpad]
+let cell_renderer_icon ?(xalign=0.0) ?(xpad=0) ?(others=[]) () =
+  GTree.cell_renderer_text ([`FAMILY "OCamlEditor"; `XALIGN xalign; `XPAD xpad] @ others)
 
 (** Markup of the close button shown in notebook tabs. *)
-let tab_close_icon ?(modified=false) ?(hover=false) () =
+let tab_close_icon ?(modified=false) ?(hover=false) ?(active=true) () =
   let glyph, color =
-    match hover, modified with
-    | true, _ -> Icon_set.tab_close, "#e05050"
-    | false, true -> Icon_set.tab_close_modified, "#4da1ff"
-    | false, false -> Icon_set.tab_close, "#909090"
+    match active, hover, modified with
+    | _, true, _ -> Icon_set.tab_close, "#e05050"
+    | _, false, true -> Icon_set.tab_close_modified, "#4da1ff"
+    | true, false, false -> Icon_set.tab_close, "#909090"
+    | false, false, false -> "", "#000000"
   in
   Printf.sprintf "<span foreground='%s'>%s</span>" color glyph
 

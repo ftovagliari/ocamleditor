@@ -166,4 +166,3 @@ let init () =
   update_properties main Preferences.preferences#get;
   preferences#connect#changed ~callback:(update_properties main) |> ignore;;
 
-init ()

@@ -123,9 +123,9 @@ let toolbar_forward = "\u{f09c2}" (** 󰧂 *)
 
 let toolbar_last_edit_loc = "\u{f09b7}" (** 󰦷 *)
 
-let toolbar_new_file = "\u{ea7f}" (**  *)
+let toolbar_new_file = "" (**  *)
 
-let toolbar_open_file = "\u{f115}" (**  *)
+let toolbar_open_file = "" (**  *)
 
 let toolbar_save = "" (**  *)
 
@@ -133,7 +133,7 @@ let toolbar_save_as = "" (**  *)
 
 let toolbar_save_all = "" (**  *)
 
-let toolbar_close = sprintf "<span size='medium'>%s</span>" "\u{e20d}" (**  *)
+let toolbar_close = "\u{f00d}" (**  *)
 
 let toolbar_undo = "\u{f054c}" (** 󰕌 *)
 
@@ -197,18 +197,18 @@ let shell_directory = "\u{f024b}" (** 󰉋 *)
 
 let shell_load_path = "\u{f107f}" (** 󱁿 *)
 
-let file_tree_folder = "\u{f024b}" (** 󰉋 *)
+let file_tree_folder = "" (**  *)
 
-let file_tree_folder_open = "\u{f0770}" (** 󰝰 *)
+let file_tree_folder_open = "" (**  *)
 
-let file_tree_source = "\u{f40d}" (**  *)
+let file_tree_source = "" (**  *)
 
-let file_tree_config = "\u{f107b}" (** 󱁻 *)
+let file_tree_config = "󱁼" (** 󱁼 *)
 
 let file_tree_json = "\u{f0626}\u{2005}" (** 󰘦 *)
 
-let file_tree_md = "\u{e73e}" (**  *)
+let file_tree_md = "" (**  *)
 
 let file_tree_opam = "\u{e84e}" (**  *)
 
-let file_tree_other = "\u{f15c}" (**  *)
+let file_tree_other = "" (**  *)
