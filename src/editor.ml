@@ -35,10 +35,7 @@ let set_menu_item_nav_history_sensitive = ref (fun () -> failwith "set_menu_item
 
 (** Editor *)
 class editor () =
-  let hpaned = GPack.paned `HORIZONTAL () in
-  let notebook = GPack.notebook ~border_width:0 ~show_border:true
-      ~packing:(hpaned#pack2 ~resize:true ~shrink:true) ~scrollable:true () in
-  let _ = hpaned#set_position Preferences.preferences#get.outline_width in
+  let notebook = GPack.notebook ~border_width:0 ~show_border:true ~scrollable:true () in
   let incremental_search = new Incremental_search.incremental () in
   let switch_page = new switch_page () in
   let remove_page = new remove_page () in
@@ -50,7 +47,7 @@ class editor () =
   let changed = new changed () in
   let add_page = new add_page () in
   object (self)
-    inherit GObj.widget hpaned#as_widget
+    inherit GObj.widget notebook#as_widget
 
     (*val mutable closing_all = false*)
     val mutable history_switch_page_locked = false
@@ -72,8 +69,6 @@ class editor () =
     val mutable word_wrap = Preferences.preferences#get.editor_wrap
 
     method status_message = notification#call
-
-    method paned = hpaned
 
     method create_file ?remote filename = Editor_file.create ?remote filename
 
@@ -339,6 +334,16 @@ class editor () =
         | _ -> 0.
       in
       let pgs = match page with None -> pages | Some p -> [p] in
+      let setup label button align pos =
+        let tbox = GPack.hbox () in
+        if label#misc#parent <> None then (label#misc#reparent tbox#coerce) else (tbox#add label#coerce);
+        if button#misc#parent <> None then (button#misc#reparent tbox#coerce) else (tbox#pack button#coerce);
+        List.iter (fun child -> child#destroy()) align#children;
+        align#add tbox#coerce;
+        label#set_xalign 0.0;
+        label#set_yalign 0.5;
+        tbox
+      in
       List.iter begin fun page ->
         let filename = page#get_filename in
         let (align : GBin.alignment), (button : GButton.button), (label : GMisc.label) = page#tab_widget in
@@ -363,18 +368,11 @@ class editor () =
               label#set_xalign 0.5;
               label#set_yalign 1.0;
               tbox
-          | _ ->
-              let tbox = GPack.hbox () in
-              if button#misc#parent <> None then (button#misc#reparent tbox#coerce) else (tbox#pack button#coerce);
-              if label#misc#parent <> None then (label#misc#reparent tbox#coerce) else (tbox#pack label#coerce);
-              List.iter (fun child -> child#destroy()) align#children;
-              align#add tbox#coerce;
-              label#set_xalign 0.0;
-              label#set_yalign 0.5;
-              tbox
+          | pos ->
+              setup label button align pos
         in
         tbox#set_child_packing ~expand:false ~fill:false button#coerce;
-        tbox#set_child_packing ~expand:false ~fill:false label#coerce;
+        tbox#set_child_packing ~expand:true ~fill:true label#coerce;
       end pgs;
 
     val tags_to_toggle = 3 (* to match: ?(label=...) 3 *)
@@ -497,7 +495,7 @@ class editor () =
         switch_viewer#misc#set_sensitive (Menu_view.get_switch_view_sensitive self#project page)
       end;
       let item = Image_menu.item
-         
+
           ~label:"Revision History" ~packing:menu#add ()
       in
       ignore (item#connect#activate ~callback:(fun () -> self#with_current_page (fun page -> page#show_revision_history ())));
@@ -530,101 +528,123 @@ class editor () =
       end (*else (page#error_manager#hide_tooltip ~force:false ())*);
       false;
 
+    method private select_page (page : Editor_page.page) =
+      notebook#goto_page (notebook#page_num page#coerce)
+
+    method private reopen_cached_page ~active filename (page : Editor_page.page) =
+      pages_cache <- List.remove_assoc filename pages_cache;
+      pages <- page :: pages;
+      page#misc#show_all ();
+      if active then self#select_page page;
+      add_page#call page;
+      page
+
+    method private connect_page_signals (page : Editor_page.page) image =
+      page#view#misc#connect#query_tooltip ~callback:(self#callback_query_tooltip page) |> ignore;
+      page#buffer#connect#modified_changed ~callback:begin fun () ->
+        let modified = page#buffer#modified in
+        let label, tooltip =
+          if modified
+          then (sprintf "<span face='OCamlEditor'>%s</span>" Icon_set.file_status_modified, "Modified")
+          else ("    ", "")
+        in
+        page#status_modified_icon#set_label label;
+        page#status_modified_icon#misc#set_tooltip_text tooltip;
+        image#set_label (Gtk_util.tab_close_icon ~modified ());
+        modified_changed#call ()
+      end |> ignore;
+      let undo = page#buffer#undo in
+      undo#connect#after#redo ~callback:(fun ~name:_ -> changed#call ()) |> ignore;
+      undo#connect#after#undo ~callback:(fun ~name:_ -> changed#call ()) |> ignore;
+      undo#connect#can_redo_changed ~callback:(fun _ -> changed#call ()) |> ignore;
+      undo#connect#can_undo_changed ~callback:(fun _ -> changed#call ()) |> ignore;
+      page#buffer#connect#after#changed ~callback:changed#call |> ignore
+
+    method private make_tab (page : Editor_page.page) image filename =
+      let is_in_src_path = project.Prj.in_source_path filename <> None in
+      let ebox = GBin.event_box () in
+      ebox#misc#set_property "visible-window" (`BOOL (not is_in_src_path));
+      let button_close = GButton.button ~relief:`NONE () in
+      let is_active () =
+        Option.exists (fun p -> p#get_oid = page#get_oid) (self#get_page `ACTIVE)
+      in
+      let show_resting () =
+        let modified = page#buffer#modified in
+        image#set_label
+          (if is_active () || modified
+           then Gtk_util.tab_close_icon ~modified ()
+           else "")
+      in
+      let show_hover hover = image#set_label (Gtk_util.tab_close_icon ~hover ()) in
+      let connect signal f = signal ~callback:(fun _ -> f (); false) |> ignore in
+      connect button_close#event#connect#enter_notify (fun () -> show_hover true);
+      connect button_close#event#connect#leave_notify show_resting;
+      connect ebox#event#connect#enter_notify (fun () -> show_hover false);
+      connect ebox#event#connect#leave_notify show_resting;
+      notebook#connect#after#switch_page ~callback:(fun _ -> show_resting ()) |> ignore;
+      show_resting ();
+      ebox#event#connect#button_release ~callback:begin fun ev ->
+        if GdkEvent.Button.button ev = 3 then begin
+          self#select_page page;
+          self#create_tab_menu page ev;
+          true
+        end else false
+      end |> ignore;
+      (* Tab close button *)
+      let align = GBin.alignment ~padding:(0, 0, 0, 0) ~border_width:0 ~packing:ebox#add () in
+      button_close#set_image image#coerce;
+      button_close#connect#clicked ~callback:(fun () -> ignore (self#dialog_confirm_close page)) |> ignore;
+      let lab =
+        GMisc.label ~markup:(Editor_page.markup_label filename) ~xalign:0.0 ~yalign:1.0 ~xpad:0 (*~width:150 ~ellipsize:`MIDDLE*) ()
+      in
+      lab#set_tooltip_text filename;
+      if not is_in_src_path then begin
+        ebox#misc#modify_bg [`NORMAL, Oe_config.editor_tab_color_alt_normal; `ACTIVE, Oe_config.editor_tab_color_alt_active];
+        lab#misc#modify_fg [`NORMAL, `NAME "#ffffff"; `ACTIVE, `NAME "#000000"];
+      end;
+      page#set_tab_widget (align, button_close, lab);
+      ebox#coerce
+
+    method private create_page ~active ~offset ?remote filename =
+      let file = Editor_file.create ?remote filename in
+      let page = new Editor_page.page ~file ~project ~offset ~editor:self () in
+      page#connect#file_changed ~callback:(fun _ -> switch_page#call page) |> ignore;
+      let image = Gtk_util.label_icon ~width:14 ~height:14 ~font_size:"medium" "" in
+      self#connect_page_signals page image;
+      let tab_label = self#make_tab page image filename in
+      (* Append tab *)
+      ignore (notebook#append_page ~tab_label page#coerce);
+      notebook#set_tab_reorderable page#coerce true;
+      self#set_tab_pos ~page Preferences.preferences#get.tab_pos;
+      pages <- page :: pages;
+      if active then begin
+        self#load_page page;
+        self#select_page page;
+        switch_page#call page
+      end;
+      add_page#call page;
+      (* Don't save the editor state here because it's impossible to determine whether
+         the page was added directly from a user action or whether the browser is opening
+         project pages by reading them from the editor state saved in a file.
+         Conversely, the editor state would be saved again to a file, but with incorrect
+         values based on an incomplete page load.
+         This means that in the event of a crash, when the browser reopens, the pages
+         the user manually opened won't be in the editor.
+         Acceptable for now. *)
+      (*Project.save_local_status ~editor:self project;*)
+      page
+
     method open_file ~active ~offset ?remote filename =
       try
         let page =
-          try
-            let page = List.find (fun p -> p#get_filename = filename) pages in
-            notebook#goto_page (notebook#page_num page#coerce);
-            page
-          with Not_found ->
-            begin
-              try
-                let page = List.assoc filename pages_cache in
-                pages_cache <- List.remove_assoc filename pages_cache;
-                pages <- page :: pages;
-                page#misc#show_all();
-                if active then (notebook#goto_page (notebook#page_num page#coerce));
-                add_page#call page;
-                page
-              with Not_found -> begin
-                  let file = Editor_file.create ?remote filename in
-                  let page = new Editor_page.page ~file ~project ~offset ~editor:self () in
-                  ignore (page#connect#file_changed ~callback:(fun _ -> switch_page#call page));
-                  (* Tab Label with close button *)
-                  let button_close = GButton.button ~relief:`NONE () in
-                  let image = Gtk_util.label_icon ~width:14 ~height:14 ~font_size:"medium" (Gtk_util.tab_close_icon ()) in
-                  ignore (button_close#event#connect#enter_notify ~callback:begin fun _ ->
-                      image#set_label (Gtk_util.tab_close_icon ~hover:true ());
-                      false
-                    end);
-                  ignore (button_close#event#connect#leave_notify ~callback:begin fun _ ->
-                      image#set_label (Gtk_util.tab_close_icon ~modified:page#buffer#modified ());
-                      false
-                    end);
-                  ignore (page#view#misc#connect#query_tooltip ~callback:(self#callback_query_tooltip page));
-                  ignore (page#buffer#connect#modified_changed ~callback:begin fun () ->
-                      if page#buffer#modified then begin
-                        page#status_modified_icon#set_label Icon_set.file_status_modified;
-                        page#status_modified_icon#misc#set_tooltip_text "Modified";
-                        image#set_label (Gtk_util.tab_close_icon ~modified:true ())
-                      end else begin
-                        page#status_modified_icon#set_label "    ";
-                        page#status_modified_icon#misc#set_tooltip_text "";
-                        image#set_label (Gtk_util.tab_close_icon ())
-                      end;
-                      modified_changed#call();
-                    end);
-                  ignore (page#buffer#undo#connect#after#redo ~callback:(fun ~name -> changed#call()));
-                  ignore (page#buffer#undo#connect#after#undo ~callback:(fun ~name -> changed#call()));
-                  ignore (page#buffer#undo#connect#can_redo_changed ~callback:(fun _ -> changed#call()));
-                  ignore (page#buffer#undo#connect#can_undo_changed ~callback:(fun _ -> changed#call()));
-                  ignore (page#buffer#connect#after#changed ~callback:changed#call);
-                  (* Tab menu *)
-                  let is_in_src_path = project.Prj.in_source_path filename <> None in
-                  let ebox = GBin.event_box () in
-                  ebox#misc#set_property "visible-window" (`BOOL (not is_in_src_path));
-                  ignore (ebox#event#connect#button_release ~callback:begin fun ev ->
-                      if GdkEvent.Button.button ev = 3 then begin
-                        notebook#goto_page (notebook#page_num page#coerce);
-                        self#create_tab_menu page ev;
-                        true
-                      end else false
-                    end);
-                  (* Tab close button *)
-                  let align = GBin.alignment ~packing:ebox#add () in
-                  button_close#set_image image#coerce;
-                  ignore (button_close#connect#clicked ~callback:(fun () -> ignore (self#dialog_confirm_close page)));
-                  let markup = Editor_page.markup_label filename in
-                  let lab = GMisc.label ~markup ~xalign:0.0 ~yalign:1.0 ~xpad:0 () in
-                  if not is_in_src_path then begin
-                    ebox#misc#modify_bg [`NORMAL, Oe_config.editor_tab_color_alt_normal; `ACTIVE, Oe_config.editor_tab_color_alt_active];
-                    lab#misc#modify_fg [`NORMAL, `NAME "#ffffff"; `ACTIVE, `NAME "#000000"];
-                  end;
-                  page#set_tab_widget (align, button_close, lab);
-                  (* Append tab *)
-                  let _ = notebook#append_page ~tab_label:ebox#coerce page#coerce in
-                  notebook#set_tab_reorderable page#coerce true;
-                  self#set_tab_pos ~page Preferences.preferences#get.tab_pos;
-                  pages <- page :: pages;
-                  if active then begin
-                    self#load_page page;
-                    notebook#goto_page (notebook#page_num page#coerce);
-                    switch_page#call page;
-                  end;
-                  add_page#call page;
-                  (* Don't save the editor state here because it's impossible to determine whether
-                     the page was added directly from a user action or whether the browser is opening
-                     project pages by reading them from the editor state saved in a file.
-                     Conversely, the editor state would be saved again to a file, but with incorrect
-                     values based on an incomplete page load.
-                     This means that in the event of a crash, when the browser reopens, the pages
-                     the user manually opened won't be in the editor.
-                     Acceptable for now. *)
-                  (*Project.save_local_status ~editor:self project;*)
-                  page
-                end
-            end
+          match List.find_opt (fun p -> p#get_filename = filename) pages with
+          | Some page ->
+              self#select_page page;
+              page
+          | None ->
+              match List.assoc_opt filename pages_cache with
+              | Some page -> self#reopen_cached_page ~active filename page
+              | None -> self#create_page ~active ~offset ?remote filename
         in
         Some page
       with e ->
@@ -760,7 +780,7 @@ class editor () =
       (List.length (Location_history.get_history_forward self#location_history) = 0),
       ((Location_history.last_edit_location self#location_history) = None)
 
-    val signals = new signals hpaned#as_widget ~add_page ~switch_page ~remove_page ~changed ~modified_changed
+    val signals = new signals notebook#as_widget ~add_page ~switch_page ~remove_page ~changed ~modified_changed
       ~file_history_changed ~outline_visibility_changed ~file_saved ~notification
     method connect = signals
     method disconnect = signals#disconnect

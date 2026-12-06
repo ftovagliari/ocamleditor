@@ -15,16 +15,22 @@ let is_ignored_dir name =
   (String.length name > 0 && name.[0] = '.') || List.mem name ignored_dirs
 
 let source_suffixes = [".ml"; ".mli"; ".mll"; ".mly"; ".mld"; ".atd"]
-let config_suffixes = [".project.json"; ".opam"]
-let document_suffixes = [".md"; ".txt"; ".sh"]
+let config_suffixes = []
+let document_suffixes = [".txt"; ".sh"]
+let json_suffixes = [".json"]
+let md_suffixes = [".md"]
+let opam_suffixes = [".opam"]
 let config_names = ["dune"; "dune-project"; "dune-workspace"; "Makefile"; "META"]
 let document_names = ["README"; "CHANGELOG"; "LICENSE"; "COPYING"; "INSTALL"; "TODO"; "AUTHORS"]
 
-type kind = Source | Config | Document
+type kind = Source | Config | Document | Json | Md | Opam
 
 let kind_of_file name =
   let has suffixes = List.exists (Filename.check_suffix name) suffixes in
   if has source_suffixes then Some Source
+  else if has md_suffixes then Some Md
+  else if has json_suffixes then Some Json
+  else if has opam_suffixes then Some Opam
   else if has config_suffixes || List.mem name config_names then Some Config
   else if has document_suffixes || List.mem name document_names then Some Document
   else None
@@ -33,6 +39,9 @@ let icon_of_file name =
   match kind_of_file name with
   | Some Source -> Icon_set.file_tree_source
   | Some Config -> Icon_set.file_tree_config
+  | Some Json -> Icon_set.file_tree_json
+  | Some Md -> Icon_set.file_tree_md
+  | Some Opam -> Icon_set.file_tree_opam
   | Some Document | None -> Icon_set.file_tree_other
 
 let icon_of_dir ~expanded = if expanded then Icon_set.file_tree_folder_open else Icon_set.file_tree_folder
@@ -69,21 +78,22 @@ class widget ~(editor : Editor.editor) ?packing () =
   let box = GPack.vbox ?packing () in
   let toolbar = GButton.toolbar ~style:`ICONS ~orientation:`HORIZONTAL ~packing:box#pack () in
   let _ = toolbar#set_icon_size `MENU in
+  let mk_icon = Gtk_util.label_icon ~width:25 ~height:1 ~font_size:"medium" in
   let button_refresh = GButton.tool_button ~packing:toolbar#insert () in
-  let _ = button_refresh#set_label_widget (Gtk_util.label_icon Icon_set.refresh)#coerce in
+  let _ = button_refresh#set_label_widget (mk_icon Icon_set.outline_refresh)#coerce in
   let _ = button_refresh#misc#set_tooltip_text "Refresh" in
   let button_collapse = GButton.tool_button ~packing:toolbar#insert () in
-  let _ = button_collapse#set_label_widget (Gtk_util.label_icon Icon_set.outline_collapse)#coerce in
+  let _ = button_collapse#set_label_widget (mk_icon Icon_set.outline_collapse)#coerce in
   let _ = button_collapse#misc#set_tooltip_text "Collapse All" in
   let sw = GBin.scrolled_window ~shadow_type:`NONE ~hpolicy:`AUTOMATIC ~vpolicy:`AUTOMATIC ~packing:box#add () in
   let model = GTree.tree_store cols in
   let view = GTree.view ~model ~headers_visible:false ~enable_search:true ~packing:sw#add () in
-  let renderer_icon = Gtk_util.cell_renderer_icon ~xpad:2 () in
-  let renderer_name = GTree.cell_renderer_text [] in
+  let renderer_icon = Gtk_util.cell_renderer_icon ~xalign:0. ~xpad:3 () in
+  let renderer_name = GTree.cell_renderer_text [`XALIGN 0.; `XPAD 5] in
   let vc = GTree.view_column () in
   let _ = vc#pack ~expand:false renderer_icon in
   let _ = vc#pack ~expand:true renderer_name in
-  let _ = vc#add_attribute renderer_icon "text" col_icon in
+  let _ = vc#add_attribute renderer_icon "markup" col_icon in
   let _ = vc#add_attribute renderer_name "text" col_name in
   let _ = view#append_column vc in
   let _ = view#set_search_column col_name.GTree.index in
@@ -184,30 +194,34 @@ class widget ~(editor : Editor.editor) ?packing () =
       end root
 
     initializer
-      ignore (view#connect#row_expanded ~callback:begin fun row _ ->
-          let dir = model#get ~row ~column:col_path in
-          if not rebuilding then Hashtbl.replace expanded dir ();
-          model#set ~row ~column:col_icon (icon_of_dir ~expanded:true);
-          (* The entries are added before the previous children (at the first expansion: the placeholder)
-             are removed: GTK collapses at once a row that is left without children. *)
-          let previous = model#iter_n_children (Some row) in
-          self#add_entries ~parent:row dir;
-          for _ = 1 to previous do
-            ignore (model#remove (model#iter_children ~nth:0 (Some row)))
-          done
-        end);
-      ignore (view#connect#row_collapsed ~callback:begin fun row _ ->
-          let dir = model#get ~row ~column:col_path in
-          if not rebuilding then Hashtbl.remove expanded dir;
-          model#set ~row ~column:col_icon (icon_of_dir ~expanded:false)
-        end);
-      ignore (view#connect#row_activated ~callback:begin fun path _ ->
-          let row = model#get_iter path in
-          let filename = model#get ~row ~column:col_path in
-          if model#get ~row ~column:col_dir then begin
-            if view#row_expanded path then ignore (view#collapse_row path) else ignore (view#expand_row path)
-          end else ignore (editor#open_file ~active:true ~offset:0 ?remote:None filename)
-        end);
-      ignore (button_refresh#connect#clicked ~callback:self#refresh);
-      ignore (button_collapse#connect#clicked ~callback:(fun () -> view#collapse_all ()))
+      button_refresh#misc#style_context#add_class "outline-button";
+      button_collapse#misc#style_context#add_class "outline-button";
+      view#connect#row_expanded ~callback:begin fun row _ ->
+        let dir = model#get ~row ~column:col_path in
+        if not rebuilding then Hashtbl.replace expanded dir ();
+        model#set ~row ~column:col_icon (icon_of_dir ~expanded:true);
+        (* The entries are added before the previous children (at the first expansion: the placeholder)
+           are removed: GTK collapses at once a row that is left without children. *)
+        let previous = model#iter_n_children (Some row) in
+        self#add_entries ~parent:row dir;
+        for _ = 1 to previous do
+          model#remove (model#iter_children ~nth:0 (Some row)) |> ignore;
+        done
+      end |> ignore;
+      view#connect#row_collapsed ~callback:begin fun row _ ->
+        let dir = model#get ~row ~column:col_path in
+        if not rebuilding then Hashtbl.remove expanded dir;
+        model#set ~row ~column:col_icon (icon_of_dir ~expanded:false)
+      end |> ignore;
+      view#connect#row_activated ~callback:begin fun path _ ->
+        let row = model#get_iter path in
+        let filename = model#get ~row ~column:col_path in
+        if model#get ~row ~column:col_dir then begin
+          if view#row_expanded path then view#collapse_row path |> ignore
+          else view#expand_row path |> ignore;
+        end else
+          ignore @@ editor#open_file ~active:true ~offset:0 ?remote:None filename
+      end |> ignore;
+      button_refresh#connect#clicked ~callback:self#refresh |> ignore;
+      button_collapse#connect#clicked ~callback:(fun () -> view#collapse_all ()) |> ignore;
   end

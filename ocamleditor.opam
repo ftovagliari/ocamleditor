@@ -23,19 +23,19 @@ install: [["ocaml" "tools/install.ml" "-prefix" prefix]]
 depends: [
   "ocaml" {>= "5.4.0" & <= "5.5.1"}
   "odoc-parser"
-  "ocamlfind" 
-  "lablgtk3" 
-  "ocp-indent" 
-  "ocp-index" 
+  "ocamlfind"
+  "lablgtk3"
+  "ocp-indent"
+  "ocp-index"
   "xml-light" {>= "2.5"}
-  "yojson" 
-  "atdgen" 
-  "merlin" 
+  "yojson"
+  "atdgen"
+  "merlin"
   "inotify"
   "ocurl"
   "ppx_deriving"
 ]
 
 pin-depends: [
-  ["lablgtk3.3.1.5" "git+https://github.com/ftovagliari/lablgtk.git#feature/info_bar"]
+  ["lablgtk3.3.1.5" "git+https://github.com/ftovagliari/lablgtk.git#develop"]
 ]

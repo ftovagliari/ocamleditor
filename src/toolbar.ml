@@ -196,7 +196,7 @@ class ['a] toolbar ~(messages : Messages.messages) ~(hmessages : Messages.messag
       toolbar#insert tool_new_file;
       toolbar#insert tool_open_file;
       toolbar#insert tool_save;
-      tool_save#set_icon_widget (Gtk_util.label_icon Icon_set.toolbar_save)#coerce;
+      tool_save#set_icon_widget (Gtk_util.label_icon ~color:"#1E90FF" Icon_set.toolbar_save)#coerce;
       toolbar#insert tool_save_all#as_tool_item;
       tool_save_all#set_image (Gtk_util.label_icon Icon_set.toolbar_save_all)#coerce;
       (*tool_save_all#connect#popup ~callback:save_all_popup#call;*)

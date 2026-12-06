@@ -82,7 +82,7 @@
       "libs": "gmisclib",
       "files": "otherwidgets/otherwidgets.ml",
       "package": "cairo2,lablgtk3",
-      "includes": "icons common otherwidgets gmisclib",
+      "includes": "common otherwidgets gmisclib",
       "cflags": "-w -s-y -g",
       "lflags": "-w -s-y -g",
       "target_type": "Library",

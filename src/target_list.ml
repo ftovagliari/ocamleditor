@@ -46,9 +46,9 @@ class view ~editor ~project ?packing () =
   let modelf            = (*GTree.model_filter*) model in
   (*let _                 = modelf#set_visible_column col_visible in*)
   let renderer          = GTree.cell_renderer_text [`XPAD 5] in
-  let renderer_pixbuf   = Gtk_util.cell_renderer_icon () in
+  let renderer_pixbuf   = GTree.cell_renderer_text [`XPAD 3; `WEIGHT `ULTRABOLD ] in
   let renderer_pixbuf2  = Gtk_util.cell_renderer_icon ~xpad:3 () in
-  let _                 = renderer_pixbuf2#set_properties [`VISIBLE false; `TEXT Icon_set.target_findlib] in
+  let _                 = renderer_pixbuf2#set_properties [`VISIBLE false; `MARKUP Icon_set.target_findlib] in
   let renderer_default  = GTree.cell_renderer_toggle [`RADIO false; `ACTIVATABLE true; `WIDTH 50] in
   let vc                = GTree.view_column ~title:"Name" () in
   let _                 = vc#pack ~expand:false renderer_pixbuf in
@@ -75,7 +75,7 @@ class view ~editor ~project ?packing () =
   let _                 = GMisc.label ~text:"" ~packing:bbox#add () in
   let b_remove          = GButton.button ~packing:bbox#pack () in
   let _                 = b_remove#set_tooltip_text "Delete selected items" in
-  let _                 = b_remove#set_image (Gtk_util.label_icon Icon_set.delete)#coerce in
+  let _                 = b_remove#set_image (Gtk_util.label_icon ~color:"Crimson" Icon_set.delete)#coerce in
   let b_up              = GButton.button ~packing:bbox#pack () in
   let _                 = b_up#set_tooltip_text "Move Up" in
   let _                 = b_up#set_image (Gtk_util.label_icon Icon_set.arrow_up)#coerce in
@@ -495,7 +495,7 @@ class view ~editor ~project ?packing () =
               renderer_pixbuf2#set_properties [`VISIBLE target.is_fl_package];
           | ETask et ->
               renderer#set_properties [`MARKUP (if et.et_visible && (not et.et_readonly) then et.et_name else "<i>" ^ et.et_name ^ "</i>")];
-              renderer_pixbuf#set_properties [`VISIBLE true; `TEXT Icon_set.target_external; `XALIGN 0.0];
+              renderer_pixbuf#set_properties [`VISIBLE true; `TEXT Icon_set.target_external_task; `XALIGN 0.0];
               renderer_pixbuf2#set_properties [`VISIBLE false];
         end
       with Not_found -> ()

@@ -146,16 +146,14 @@ let apply ~project (view : Ocaml_text.view) (templ : Templates.t) =
     buffer#delete_mark (`MARK mark_end);
   in
   if buffer#lexical_enabled then begin
+    (*view#matching_delim();*)
     let start, stop =
       match view#current_matching_tag_bounds with
-      | [_,d; a,_] ->
+      | [a,_; _,d] ->
           (buffer#get_iter_at_mark (`MARK a)), (buffer#get_iter_at_mark (`MARK d))
       | _ -> (buffer#get_iter_at_mark (`MARK mark_begin)), ((buffer#get_iter_at_mark (`MARK mark_end)))
     in
     Lexical.tag view#buffer ~start ~stop;
-    (*Lexical.tag view#buffer
-      ~start:(buffer#get_iter_at_mark (`MARK mark_begin))
-      ~stop:(buffer#get_iter_at_mark (`MARK mark_end));*)
   end;
   remove_marks();;
 

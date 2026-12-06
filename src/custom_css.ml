@@ -74,6 +74,9 @@ let apply () =
         notebook#messages > header > tabs > tab {
           padding: 1px 5px 3px 5px;
         }
+        notebook > header.right > tabs > tab {
+          padding: 3px 5px 3px 8px;
+        }
 
       |} (*bg_sel_color*))
     end#as_css_provider

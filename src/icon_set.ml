@@ -21,13 +21,13 @@ let window_restore = "\u{f05b2}" (** 󰖲 *)
 
 let window_close = "\u{f05ad}" (** 󰖭 *)
 
-let file_status_modified = "\u{f0c7}" ^ "\u{2005}" (**  *)
+let file_status_modified = "\u{2005}" (**  *)
 
 let file_status_readonly = "\u{ea75}" (**  *)
 
 let tab_close = "\u{f0156}" (** 󰅖 *)
 
-let tab_close_modified = "\u{f0765}" (** 󰝥 *)
+let tab_close_modified = "" (**  󰝥 *)
 
 let warning = "\u{f071}" (**  *)
 
@@ -127,11 +127,11 @@ let toolbar_new_file = "\u{ea7f}" (**  *)
 
 let toolbar_open_file = "\u{f115}" (**  *)
 
-let toolbar_save = "\u{f0c7}" (**  *)
+let toolbar_save = "" (**  *)
 
-let toolbar_save_as = "\u{f0cfb}" (** 󰳻 *)
+let toolbar_save_as = "" (**  *)
 
-let toolbar_save_all = sprintf "<span size='x-large'>%s</span>" "\u{eb49}" (**  *)
+let toolbar_save_all = "" (**  *)
 
 let toolbar_close = sprintf "<span size='medium'>%s</span>" "\u{e20d}" (**  *)
 
@@ -151,11 +151,11 @@ let toolbar_eval_toplevel = sprintf "<span size='x-large'>%s</span>" "\u{e00a}" 
 
 let toolbar_compile_file = "\u{f0966}" (** 󰥦 *)
 
-let toolbar_targets = sprintf "<span size='x-large'>%s</span>" "\u{eab3}" (**  *)
+let toolbar_targets = "" (**  *)
 
 let toolbar_clean = "\u{f00e2}" (** 󰃢 *)
 
-let toolbar_compile = "\u{e110}" (**  *)
+let toolbar_compile = "\u{ec5a}" (**  *)
 
 let toolbar_build = "\u{e111}" (**  *)
 
@@ -179,11 +179,13 @@ let arrow_down = "\u{f0045}" (** 󰁅 *)
 
 let target_executable = "<span color='green'>\u{f04b}</span>" (**  *)
 
-let target_library = "\u{f0331}\u{2005}" (** 󰌱 *)
+let target_library = "\u{f0573}\u{2005}" (** 󰕳 *)
 
 let target_plugin = "\u{f0431}" (** 󰐱 *)
 
-let target_external = "\u{f0493}" (** 󰒓 *)
+let target_external = "\u{f1064}" (** 󱁤 *)
+
+let target_external_task = "\u{f4b5}" (**  *)
 
 let target_findlib = "\u{f03d6}" (** 󰏖 *)
 
@@ -199,8 +201,14 @@ let file_tree_folder = "\u{f024b}" (** 󰉋 *)
 
 let file_tree_folder_open = "\u{f0770}" (** 󰝰 *)
 
-let file_tree_source = "\u{f022e}" (** 󰈮 *)
+let file_tree_source = "\u{f40d}" (**  *)
 
-let file_tree_config = "\u{f0493}" (** 󰒓 *)
+let file_tree_config = "\u{f107b}" (** 󱁻 *)
 
-let file_tree_other = "\u{f0219}" (** 󰈙 *)
+let file_tree_json = "\u{f0626}\u{2005}" (** 󰘦 *)
+
+let file_tree_md = "\u{e73e}" (**  *)
+
+let file_tree_opam = "\u{e84e}" (**  *)
+
+let file_tree_other = "\u{f15c}" (**  *)

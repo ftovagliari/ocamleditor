@@ -197,7 +197,7 @@ and view ?buffer () =
     method private matching_delim_apply_tag ~text ~byte_offset =
       let (!!) = Gtk_util.offset_of_byte_offset text in
       match Delimiters.find_match text byte_offset with
-      | None -> None
+      | None -> ()
       | Some (lstart, lstop, rstart, rstop) as delim when lstop <> rstart ->
           let lstart = self#buffer#get_iter (`OFFSET !!lstart) in
           let lstop = self#buffer#get_iter (`OFFSET !!lstop) in
@@ -215,12 +215,10 @@ and view ?buffer () =
             ];
             self#add_outline_text (current_matching_tag_bounds |> List.map (fun x -> `Delim x));
             GtkBase.Widget.queue_draw self#as_widget;
-            delim
-          end else None
+          end
       | Some (_, lstop, rstart, _) (*as delim*) when lstop = rstart ->
-          ignore (self#innermost_enclosing_delim ~text ~byte_offset:lstop);
-          None
-      | _ -> None
+          self#innermost_enclosing_delim ~text ~byte_offset:lstop;
+      | _ -> ()
 
     method matching_delim_remove_tag () =
       List.iter begin function (start, stop) ->
@@ -246,9 +244,9 @@ and view ?buffer () =
       (* Is cursor on a delimiter? *)
       let byte_offset = Gtk_util.byte_offset_of_iter self#buffer pos in
       if Delimiters.is_delimiter text55 byte_offset then begin
-        self#matching_delim_apply_tag ~text ~byte_offset |> ignore;
+        self#matching_delim_apply_tag ~text ~byte_offset
       end else begin
-        try self#innermost_enclosing_delim ~text ~byte_offset |> ignore;
+        try self#innermost_enclosing_delim ~text ~byte_offset
         with ex -> eprintf "%s\n%!" (Printexc.to_string ex);
       end
 
@@ -279,7 +277,7 @@ and view ?buffer () =
           if stop = byte_offset
           then self#innermost_enclosing_delim ~text ~byte_offset:start
           else self#matching_delim_apply_tag ~text ~byte_offset:start;
-      | _ -> None (* ) () *)
+      | _ -> ()
 
     method current_matching_tag_bounds = current_matching_tag_bounds
 

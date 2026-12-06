@@ -25,6 +25,11 @@ open Utils
 module ColorOps = Color
 open Merlin_j
 
+module Log = Common.Log.Make(struct let prefix = __MODULE__ end)
+let _ =
+  Log.set_print_timestamp true;
+  Log.set_verbosity `DEBUG
+
 type t = {
   filename          : string;
   real_filename     : string;
@@ -105,7 +110,6 @@ class widget ~editor(* : Editor.editor)*) ?packing () =
   let model_files       = GTree.list_store cols in
   let view_files        = GTree.view ~model:model_files ~headers_clickable:true ~packing:lsw#add () in
   let _                 = view_files#misc#set_property "enable-grid-lines" (`INT 3) in
-  let _                 = Gaux.may !Gtk_theme.find_text_output_font_condensed ~f:view_files#misc#modify_font_by_name in
   let renderer          = GTree.cell_renderer_text [(*`STRETCH `CONDENSED*) `YPAD 0] in
   let vc_file           = GTree.view_column ~title:"File" ~renderer:(renderer, ["text", col_file]) () in
   let vc_hits           = GTree.view_column ~title:"Hits" ~renderer:(renderer, ["text", col_hits]) () in
@@ -353,19 +357,23 @@ class widget ~editor(* : Editor.editor)*) ?packing () =
                         match line_locs with
                         | Offset _ ->
                             entry.locations <- self#create_marks ~buffer:buffer#as_gtext_buffer ~locations:entry.locations;
-                            model_lines#clear();
+                            model_lines#clear(); (* TODO Crashed here *)
                             ignore (self#set_locations entry);
                             view_lines#selection#select_path path;
                         | Mark ((_, buffer, mark_start, mark_stop) :: _) ->
                             let old = page#view#options#mark_occurrences in
                             page#view#options#set_mark_occurrences (false, false, "");
-                            let start = buffer#get_iter (`MARK mark_start) in
-                            let stop = buffer#get_iter (`MARK mark_stop) in
-                            buffer#select_range start stop; (* TODO Crashed here *)
-                            page#ocaml_view#scroll_aligned start;
-                            editor#goto_view page#view;
-                            page#view#options#set_mark_occurrences old;
-                            if focus then page#view#misc#grab_focus()
+                            let is_deleted = GtkText.Mark.get_deleted mark_start in
+                            if not is_deleted then begin
+                              let start = buffer#get_iter (`MARK mark_start) in
+                              let stop = buffer#get_iter (`MARK mark_stop) in
+                              buffer#select_range start stop; (* TODO Crashed here *)
+                              page#ocaml_view#scroll_aligned start;
+                              editor#goto_view page#view;
+                              page#view#options#set_mark_occurrences old;
+                              if focus then page#view#misc#grab_focus()
+                            end else
+                              Printf.eprintf "%s\n%!" (Printexc.raw_backtrace_to_string (Printexc.get_callstack 15));
                         | Mark _ -> assert false
                       end
                   | _ -> ()
@@ -474,15 +482,15 @@ class widget ~editor(* : Editor.editor)*) ?packing () =
       end
 
     method clear () =
-      self#destroy_marks();
       hits <- 0;
       count_dirs <- 0;
       count_files <- 0;
       results <- [];
       canceled <- false;
-      view_lines#misc#set_sensitive true;
+      GtkThread.sync view_lines#misc#set_sensitive true;
       GtkThread.sync model_lines#clear ();
       GtkThread.sync model_files#clear ();
+      GtkThread.sync self#destroy_marks ();
       GtkThread.sync label_message#set_label "Searching...";
 
     method prev_file () =

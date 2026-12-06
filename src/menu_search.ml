@@ -174,11 +174,11 @@ let find_definition_references editor =
             timestamp };
         end
         |> List.sort compare
-        |> widget#set_results;
-        label#set_text ident;
-        ksprintf widget#label_message#set_label
-          "References to <tt>%s</tt>" (Glib.Markup.escape_text ident);
-        widget#next_file()
+        |> GtkThread.sync widget#set_results;
+        GtkThread.sync label#set_text ident;
+        GtkThread.sync (ksprintf widget#label_message#set_label
+                          "References to <tt>%s</tt>") (Glib.Markup.escape_text ident);
+        GtkThread.sync widget#next_file ()
       end
     end |> ignore;
     widget#start_search();

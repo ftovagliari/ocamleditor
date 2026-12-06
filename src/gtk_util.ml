@@ -181,16 +181,18 @@ let label_icon ?(width=20) ?(height=16) ?(font_name="OCamlEditor") ?(font_size="
   let markup = Printf.sprintf "<span size='%s'>%s</span>" font_size icon in
   let label = GMisc.label ~xalign:0.5 ~yalign:0.5 ~xpad:0 ~ypad:0 ~width ~height ~markup ?packing () in
   label#misc#modify_font_by_name font_name;
+  color |> Option.iter (fun color -> label#misc#modify_fg [`NORMAL, `NAME color]);
+  label#misc#modify_fg [`INSENSITIVE, `NAME "#808080"];
   (* TODO: Lablgtk3 issue, refactor css into a sigle module. *)
-  Option.iter begin fun color ->
+  (*Option.iter begin fun color ->
     let css_provider = GObj.css_provider () in
     css_provider#load_from_data (sprintf {|
-label.%s-button { color: %s; }
-label.%s-button:disabled { color: #808080; }
-|} color color color);
+    label.%s-button { color: %s; }
+    label.%s-button:disabled { color: #808080; }
+    |} color color color);
     label#misc#style_context#add_class (sprintf "%s-button" color);
     label#misc#style_context#add_provider css_provider 600
-  end color;
+    end color;*)
 
   label
 
