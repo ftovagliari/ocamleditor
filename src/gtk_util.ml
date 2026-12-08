@@ -200,12 +200,12 @@ class button_icon ?label ?(icon="") ?(icon_spacing=3) ?icon_width ?icon_height ?
   let button = GButton.button ?label ?relief ?packing () in
   let hbox = GPack.hbox ~border_width:0 ~spacing:icon_spacing ~packing:button#add () in
   let icon = label_icon ?width:icon_width ?height:icon_height ~packing:hbox#add icon in
-  let label = GMisc.label ~xpad:0 ~ypad:0 ~packing:hbox#add () in
+  let label = GMisc.label ~markup:"" ~xpad:0 ~ypad:0 ~packing:hbox#add () in
   object (self)
     inherit GObj.widget hbox#as_widget
     method set_icon = icon#set_label
     method set_label = label#set_label
-    method label = label#label
+    method label = label
     method button = button
   end
 

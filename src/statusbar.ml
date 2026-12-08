@@ -235,22 +235,26 @@ class opambar ?switch ?packing () =
   object (self)
     inherit GObj.widget box#as_widget
     method set_switch switch =
-      let sw = switch |> Option.value ~default:(Opam.switch_show()) in
+      let system_switch = Opam.switch_show() in
+      let sw = switch |> Option.value ~default:system_switch in
       switch_changed#call sw;
       button_switch#set_icon Icon_set.opam_switch;
-      button_switch#set_label sw
+      button_switch#set_label sw;
+      button_switch#label#set_xalign 0.0;
+      button_switch#label#set_width_chars 6;
+
     initializer
       self#set_switch switch;
       button_switch#button#connect#clicked ~callback:begin fun () ->
         let popover = GBin.popover ~relative_to:button_switch#coerce () in
         let vbox = GPack.vbox ~border_width:8 ~packing:popover#add () in
-        let _ = GMisc.label ~markup:"<b>Opam switch</b>" ~packing:vbox#add () in
+        let _ = GMisc.label ~markup:"<b>Opam switches</b>" ~packing:vbox#add () in
         let _ = GMisc.separator `HORIZONTAL ~packing:vbox#add () in
         let radio_group = ref None in
         let radios =
           Opam.switch_list()
           |> List.map begin fun switch ->
-            let active = switch = button_switch#label in
+            let active = switch = button_switch#label#label in
             let radio = GButton.radio_button ~label:switch ~active ?group:!radio_group ~packing:vbox#add () in
             begin
               match !radio_group with

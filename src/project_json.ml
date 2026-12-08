@@ -339,7 +339,7 @@ let read_json filename =
           args = r_atd.Project_t.args;
         } end;
     proj.build_script <- build_script_of_atd atd proj;
-    set_ocaml_home proj;
+    set_ocaml_env proj proj.local.opam_switch;
     proj
   with _ -> Project_xml_backcompat.read filename
 

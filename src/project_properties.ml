@@ -240,7 +240,7 @@ class widget ~editor ?(callback=ignore) ~project ?page_num ?packing ?show () =
 
     method save () =
       try
-        Project.set_ocaml_home project;
+        (*Project.set_ocaml_env project;*)
         project.encoding         <- (match entry_encoding#entry#text with "Default" -> None | enc -> Some enc);
         project.name             <- name_entry#text;
         project.description      <- desc_entry#text;

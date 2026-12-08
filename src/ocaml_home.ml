@@ -42,7 +42,7 @@ class widget ~project ?(spacing=3) ?border_width ~label_width ?packing ()=
       let finally () = Ocaml_config.unset_ocamllib () in
       (try let result = f() in finally(); result with ex -> (finally(); raise ex))
 
-    method get_ocaml_version () =
+    (*method get_ocaml_version () =
       try
         self#with_ocamllib begin fun () ->
           let compiler = match Ocaml_config.find_tool `OCAMLC "" with Some x -> x | _ -> assert false in
@@ -51,7 +51,7 @@ class widget ~project ?(spacing=3) ?border_width ~label_width ?packing ()=
           let version, stdlib = match lines with [a; b] -> a, b | _ -> assert false in
           version, stdlib
         end
-      with _ -> ("<Not found>", "")
+      with _ -> ("<Not found>", "")*)
 
     initializer
       ignore (button_native#connect#clicked ~callback:begin fun () ->

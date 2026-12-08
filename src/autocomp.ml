@@ -58,7 +58,7 @@ let ppx_flags project =
   let flags    = List.concat_map Oebuild_util.split_args outputs in
   Array.of_list flags
 
-(** Get a list of include flage for the case when the compilation directory is
+(** Get a list of include flags for the case when the compilation directory is
     the $project_dir/.tmp, instdead of the default one $project_dir/src.
 
     for local libs we prefix them "../src" and we also add the "../src" to

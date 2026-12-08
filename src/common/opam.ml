@@ -37,3 +37,8 @@ let env ~switch =
   end
   |> List.concat
   |> List.filter (fun s -> s <> "")
+
+let var ?switch name =
+  let switch_arg = switch |> Option.map (sprintf "--switch=%s") |> Option.value ~default:"" in
+  ksprintf Shell.get_command_output "opam var %s %s" switch_arg name
+  |> function [] -> failwith __FUNCTION__ | x :: _ -> x

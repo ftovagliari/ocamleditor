@@ -63,14 +63,14 @@ let create_script () =
     output_string ochan "#load \"unix.cma\"\n";
     output_string ochan "#load \"threads.cma\"\n";
     output_string ochan "let split re = Str.split (Str.regexp re)\n";
-    let modules = [
+    let modules = [ (* respect dependency order *)
       "common/argc";
       "common/log";
       "common/shell";
+      "common/opam";
       "common/ocaml_config";
       "common/app_config";
       "common/spawn";
-      "common/opam";
       "task";
       "build_script_command";
       "oebuild/oebuild_util";

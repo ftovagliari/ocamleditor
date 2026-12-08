@@ -8,6 +8,7 @@ let _ =
 let (//) = Filename.concat
 let [@inline] (!!) none some = Option.fold ~none ~some
 let (~~) opt f = f opt
+let program = "ocp-index"
 
 type context = string * int option * int option
 
@@ -22,7 +23,7 @@ let execute_async command ?(format="") ?(context:context option) ~full_open iden
   let build = "--build=." in
   let i_dirs = "-I ." in
   let arguments = [| command; context; full_open; build; i_dirs; Filename.quote ident; format |] in
-  let cmd_line = String.concat " " ("ocp-index":: (arguments |> Array.to_list)) in
+  let cmd_line = String.concat " " (program :: (arguments |> Array.to_list)) in
   let channels = Unix.open_process_full cmd_line (Unix.environment ()) in
   Async.create ~name:(sprintf "`%s`" cmd_line) (fun () -> channels)
 

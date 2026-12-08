@@ -73,11 +73,27 @@ module Path = struct
 
 end
 
-(** set_ocaml_home *)
-let set_ocaml_home project =
+let apply_opam_switch switch =
+  Opam.env ~switch
+  |> List.iter (fun nv ->
+      String.split_first ~sep:"=" nv
+      |> Option.iter (fun (name, value) -> Unix.putenv name value))
+
+let set_ocaml_env project switch =
+  let switch = String.trim switch in
+  project.local.opam_switch <- switch;
+  let global = Opam.switch_show() in
+  if switch <> "" &&  switch <> global then
+    apply_opam_switch project.local.opam_switch;
+
   project.local.ocamllib <- Ocaml_config.ocamllib ();
   Ocaml_config.unset_ocamllib ();
-  project.autocomp_compiler <- Ocaml_config.ocamlc();
+  project.autocomp_compiler <- Ocaml_config.ocamlc ();
+  let major, minor, _ = Opam.show_ocaml_version () |> Opam.parse_version in
+  project.autocomp_dflags <-
+    "-c" :: "-w" :: "+a-48-70" :: "-thread" :: "-bin-annot" ::
+    (if major >= 5 && minor >= 2 then ["-bin-annot-occurrences"] else [])
+    |> Array.of_list;
   Thread.create (fun () ->
       project.can_compile_native <-
         (Ocaml_config.can_compile_native ~ocaml_home:"" ()) <> None) () |> ignore;(* TODO ~ocaml_home:"" ? *)
@@ -86,15 +102,8 @@ let set_ocaml_home project =
 (** create *)
 let create ~filename () =
   let root = Filename.dirname filename in
-  let switch = Opam.switch_show () in
-  let major, minor, _ = Opam.show_ocaml_version ~switch () |> Opam.parse_version in
-  let autocomp_dflags =
-    "-c" :: "-w" :: "+a-48-70" :: "-thread" :: "-bin-annot" ::
-    (if major >= 5 && minor >= 2 then ["-bin-annot-occurrences"] else [])
-    |> Array.of_list
-  in
   let proj = {
-    local = { root; ocamllib = ""; editor_view_state  = []; bookmarks = []; opam_switch = switch };
+    local = { root; ocamllib = ""; editor_view_state  = []; bookmarks = []; opam_switch = "" };
     encoding           = Some "UTF-8";
     name               = Path.name filename;
     modified           = true;
@@ -106,7 +115,7 @@ let create ~filename () =
     autocomp_enabled   = true;
     autocomp_delay     = 1.0;
     autocomp_cflags    = "";
-    autocomp_dflags;
+    autocomp_dflags    = [||]; (* set on switch change *)
     autocomp_compiler  = "";
     search_path        = [];
     in_source_path     = Utils.filename_relative (root // default_dir_src);
@@ -135,8 +144,12 @@ let get_search_path proj =
   let package = String.concat "," (List.map (fun t -> t.Target.package) proj.targets) in
   let package = Str.split (Utils.regexp ",") package in
   let package = List.filter ((<>) "") package in
+  let env =
+    let switch = proj.local.opam_switch in
+    if switch = "" || switch = Opam.switch_show () then None else (Some (Opam.env ~switch |> Array.of_list))
+  in
   let package = List.flatten (List.map begin fun package ->
-      ksprintf Shell.get_command_output "ocamlfind query %s -r %s" package Shell.redirect_stderr
+      ksprintf (Shell.get_command_output ?env) "ocamlfind query %s -r %s" package Shell.redirect_stderr
     end (ListExt.remove_dupl package)) in
   let package = ListExt.remove_dupl (List.filter ((<>) "") package) in
   let includes = ListExt.remove_dupl (get_includes proj) in

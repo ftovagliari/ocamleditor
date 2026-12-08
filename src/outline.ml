@@ -79,7 +79,7 @@ class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
                     ol_name = "";
                     ol_start = start;
                     ol_stop = stop;
-                    ol_selection = { start; stop = stop_init };
+                    ol_selection = Some { start; stop = stop_init };
                     ol_type = None;
                     ol_deprecated = false;
                     ol_parent = Some class_node;
@@ -98,7 +98,7 @@ class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
                 ol_name = inh.class_name |> Option.value ~default:"";
                 ol_start = start;
                 ol_stop = stop;
-                ol_selection = { start; stop };
+                ol_selection = Some { start; stop };
                 ol_type = None;
                 ol_deprecated = false;
                 ol_parent = Some class_node;
@@ -112,7 +112,7 @@ class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
                 ol_name = "";
                 ol_start = pos_0;
                 ol_stop = pos_0;
-                ol_selection = { start = pos_0; stop = pos_0 };
+                ol_selection = Some { start = pos_0; stop = pos_0 };
                 ol_type = None;
                 ol_deprecated = false;
                 ol_parent = Some class_node;
@@ -134,7 +134,7 @@ class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
                 ol_name = li.Lex.name;
                 ol_start = ol_start_sel;
                 ol_stop;
-                ol_selection = { start = ol_start_sel; stop = ol_stop_sel };
+                ol_selection = Some { start = ol_start_sel; stop = ol_stop_sel };
                 ol_type = None;
                 ol_deprecated = false;
                 ol_parent = Some class_lets;
@@ -171,7 +171,7 @@ class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
                   ol_name = "comment";
                   ol_start;
                   ol_stop;
-                  ol_selection = { start = ol_start; stop = ol_stop };
+                  ol_selection = Some { start = ol_start; stop = ol_stop };
                   ol_type = None;
                   ol_deprecated = false;
                   ol_parent = None;
@@ -415,8 +415,13 @@ class view ~(outline : Oe.outline) ~(source_view : Ocaml_text.view) ?packing () 
             try
               let row = model#get_iter path in
               let node = model#get ~row ~column:col_data in
-              let start = get_iter_at_linechar buffer#as_gtext_buffer node.ol_selection.start in
-              let stop = get_iter_at_linechar buffer#as_gtext_buffer node.ol_selection.stop in
+              let start, stop =
+                node.ol_selection
+                |> Option.map (fun (x : Merlin_t.selection) -> x.start, x.stop)
+                |> Option.value ~default:(node.ol_start, node.ol_stop)
+              in
+              let start = get_iter_at_linechar buffer#as_gtext_buffer start in
+              let stop = get_iter_at_linechar buffer#as_gtext_buffer stop in
               buffer#select_range start stop;
               source_view#scroll_aligned start;
             with Invalid_linechar pos ->
@@ -590,7 +595,7 @@ class view ~(outline : Oe.outline) ~(source_view : Ocaml_text.view) ?packing () 
         ol_name = "";
         ol_start = pos_0;
         ol_stop = pos_0;
-        ol_selection = { start = pos_0; stop = pos_0 };
+        ol_selection = Some { start = pos_0; stop = pos_0 };
         ol_type = None;
         ol_deprecated = false;
         ol_level = 0;

@@ -289,18 +289,18 @@ module Shell = struct (*
 let redirect_stderr = " 2>/dev/null"
 
 (** get_command_output *)
-let get_command_output command =
-  let ch = Unix.open_process_in command in
+let get_command_output ?(env=Unix.environment()) command =
+  let (ch, _, _) as channels = Unix.open_process_full command env in
   set_binary_mode_in ch false;
   let output = ref [] in
   try
     while true do output := (input_line ch) :: !output done;
     assert false
   with End_of_file -> begin
-      ignore (Unix.close_process_in ch);
+      ignore (Unix.close_process_full channels);
       List.rev !output
     end | e -> begin
-      ignore (Unix.close_process_in ch);
+      ignore (Unix.close_process_full channels);
       raise e
     end
 
@@ -366,6 +366,51 @@ parse "a \"b\"\" x\" c \"\"\"\" ";;
 parse "1 \"2 \\\" 2\"";;
 
 *)
+end
+module Opam = struct open Printf
+
+(** Name of the currently active opam switch, or [""] if it cannot be determined. *)
+let switch_show () =
+  match Shell.get_command_output "opam switch show" with
+  | [] -> ""
+  | hd :: _ -> hd
+
+(** Names of all the opam switches installed on the system. *)
+let switch_list () = Shell.get_command_output "opam switch list --short"
+
+(** Parses a ["major.minor.build"] version string into an integer triple.
+    Raises [Failure] if the string does not have exactly three numeric components. *)
+let parse_version version =
+  match String.split_all ~sep:"." version with
+  | [ major; minor; build ] -> int_of_string major, int_of_string minor, int_of_string build
+  | _ -> failwith __FUNCTION__
+
+(** Version of the [ocaml] package of the given opam switch, or of the current
+    one if [switch] is omitted. Raises [Failure] if opam returns no output. *)
+let show_ocaml_version ?switch () =
+  let switch_arg = switch |> Option.map (sprintf "--switch=%s") |> Option.value ~default:"" in
+  ksprintf Shell.get_command_output "opam show ocaml %s --field=version --color=never" switch_arg
+  |> function [] -> failwith __FUNCTION__ | x :: _ -> x
+
+(** Environment of the given opam switch as a list of ["NAME=value"] entries,
+    obtained from [opam env] with the shell quoting removed. *)
+let env ~switch =
+  ksprintf Shell.get_command_output "opam env --switch=%s --set-switch --shell=sh" switch
+  |> List.map begin fun line ->
+    String.split_all ~sep:";" ~drop:(fun x -> String.trim x = "") line
+    |> List.map begin fun nv ->
+      match String.split_first ~sep:"=" nv with
+      | Some (name, value) -> sprintf "%s=%s" name (String.sub value 1 (String.length value - 2))
+      | _ -> ""
+    end
+  end
+  |> List.concat
+  |> List.filter (fun s -> s <> "")
+
+let var ?switch name =
+  let switch_arg = switch |> Option.map (sprintf "--switch=%s") |> Option.value ~default:"" in
+  ksprintf Shell.get_command_output "opam var %s %s" switch_arg name
+  |> function [] -> failwith __FUNCTION__ | x :: _ -> x
 end
 module Ocaml_config = struct (*
 
@@ -441,17 +486,16 @@ let expand_includes =
       ("-I " ^ (String.concat " -I " (split compact))) else ""
 
 (** OCaml Tools *)
-
 let ocamlc ()   = match find_tool `BEST_OCAMLC (get_home ()) with Some x -> x | _ -> failwith "Cannot find 'ocamlc'"
 let ocamlopt () = find_tool `BEST_OCAMLOPT (get_home ())
 let ocamldep () = match find_tool `BEST_OCAMLDEP (get_home ()) with Some x -> x | _ -> failwith "Cannot find 'ocamldep'"
 let ocamldoc () = match find_tool `BEST_OCAMLDOC (get_home ()) with Some x -> x | _ -> failwith "Cannot find 'ocamldoc'"
 let ocaml ()    = match find_tool `OCAML (get_home ()) with Some x -> x | _ -> failwith "Cannot find 'ocaml'"
-let ocamllib () = match Shell.get_command_output ((ocamlc()) ^ " -where") with x :: _ -> x | _ -> ""
+let ocamllib () = match Shell.get_command_output ((ocamlc ()) ^ " -where") with x :: _ -> x | _ -> ""
 
 (** OCaml Version *)
-
-let ocaml_version ?(compiler=ocamlc()) () =
+let ocaml_version () =
+  let compiler = ocamlc () in
   String.concat "\n" (Shell.get_command_output (compiler ^ " -v " ^ redirect_stderr))
 
 (** can_compile_native *)
@@ -818,46 +862,6 @@ let async
 
 
 
-end
-module Opam = struct open Printf
-
-(** Name of the currently active opam switch, or [""] if it cannot be determined. *)
-let switch_show () =
-  match Shell.get_command_output "opam switch show" with
-  | [] -> ""
-  | hd :: _ -> hd
-
-(** Names of all the opam switches installed on the system. *)
-let switch_list () = Shell.get_command_output "opam switch list --short"
-
-(** Parses a ["major.minor.build"] version string into an integer triple.
-    Raises [Failure] if the string does not have exactly three numeric components. *)
-let parse_version version =
-  match String.split_all ~sep:"." version with
-  | [ major; minor; build ] -> int_of_string major, int_of_string minor, int_of_string build
-  | _ -> failwith __FUNCTION__
-
-(** Version of the [ocaml] package of the given opam switch, or of the current
-    one if [switch] is omitted. Raises [Failure] if opam returns no output. *)
-let show_ocaml_version ?switch () =
-  let switch_arg = switch |> Option.map (sprintf "--switch=%s") |> Option.value ~default:"" in
-  ksprintf Shell.get_command_output "opam show ocaml %s --field=version --color=never" switch_arg
-  |> function [] -> failwith __FUNCTION__ | x :: _ -> x
-
-(** Environment of the given opam switch as a list of ["NAME=value"] entries,
-    obtained from [opam env] with the shell quoting removed. *)
-let env ~switch =
-  ksprintf Shell.get_command_output "opam env --switch=%s --set-switch --shell=sh" switch
-  |> List.map begin fun line ->
-    String.split_all ~sep:";" ~drop:(fun x -> String.trim x = "") line
-    |> List.map begin fun nv ->
-      match String.split_first ~sep:"=" nv with
-      | Some (name, value) -> sprintf "%s=%s" name (String.sub value 1 (String.length value - 2))
-      | _ -> ""
-    end
-  end
-  |> List.concat
-  |> List.filter (fun s -> s <> "")
 end
 module Task = struct (*
 

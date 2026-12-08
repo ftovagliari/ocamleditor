@@ -61,13 +61,13 @@ class browser window =
   let label_project_name = GMisc.label ~markup:"" ~xpad:5 ~packing:ebox_project_name#add () in
   (* Status bar *)
   let statusbar = new Statusbar.widget () in
+  let membar = new Graph.uss_histogram ~packing:(statusbar#pack ~from:`START) ~enabled:preferences#get.Settings_t.memory_graph () in
+  let _ = GMisc.separator `HORIZONTAL ~packing:(statusbar#pack ~from:`START) () in
   let themebar = new Statusbar.themebar ~packing:(statusbar#pack ~from:`START) () in
   let _ = GMisc.separator `HORIZONTAL ~packing:(statusbar#pack ~from:`START) () in
-  let opambar = new Statusbar.opambar ~packing:(statusbar#pack ~from:`END) () in
-  let _ = GMisc.separator `HORIZONTAL ~packing:(statusbar#pack ~from:`END) () in
-  let gitbar = new Statusbar.gitbar ~packing:(statusbar#pack ~from:`END) () in
-  let _ = GMisc.separator `HORIZONTAL ~packing:(statusbar#pack ~from:`END) () in
-  let membar = new Graph.uss_histogram ~packing:(statusbar#pack ~from:`END) ~enabled:preferences#get.Settings_t.memory_graph () in
+  let opambar = new Statusbar.opambar ~packing:(statusbar#pack ~from:`START) () in
+  let _ = GMisc.separator `HORIZONTAL ~packing:(statusbar#pack ~from:`START) () in
+  let gitbar = new Statusbar.gitbar ~packing:(statusbar#pack ~from:`START) () in
   let _ =
     if Oe_config.unify_statusbars then
       editor#connect#switch_page ~callback:(fun page -> statusbar#pack_editorbar page#statusbar) |> ignore;
@@ -577,7 +577,7 @@ class browser window =
     method build_all configs =
       self#with_current_project begin fun proj ->
         let tasks = List.map begin fun target ->
-            let cmd, args = Target.create_cmd_line ~switch:proj.local.opam_switch target in
+            let cmd, args = Target.create_cmd_line target in
             let name = sprintf "Build \xC2\xAB%s\xC2\xBB" (Filename.basename target.Target.name) in
             let task = Task.create ~name ~env:[] ~dir:"" ~cmd ~args () in
             `COMPILE, task
@@ -680,7 +680,8 @@ class browser window =
         self#with_current_project begin fun proj ->
           cache_dialog_project_properties <- List.filter (fun (x, _) ->
               x <> Project.Path.fullname proj) cache_dialog_project_properties;
-          proj.local.opam_switch <- switch
+          Project.set_ocaml_env proj switch;
+          editor#with_current_page (fun page -> page#compile_buffer()) |> ignore;
         end
       end |> ignore;
       window#event#connect#window_state ~callback:begin fun ev ->

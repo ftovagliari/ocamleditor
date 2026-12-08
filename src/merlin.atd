@@ -137,7 +137,7 @@ type outline = {
   ?ol_type <json name="type"> : string option;
   ol_children <json name="children"> <ocaml mutable> : outline list;
   ol_deprecated <json name="deprecated"> : bool;
-  ol_selection <json name="selection"> <ocaml mutable> : selection;
+  ?ol_selection <json name="selection"> <ocaml mutable> : selection option;
   ~ol_level <ocaml mutable default="0"> : int;
   ~ol_parent <ocaml mutable default="None"> : outline option;
 }

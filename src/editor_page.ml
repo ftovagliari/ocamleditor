@@ -82,7 +82,6 @@ class page ?file ~project ~offset ~editor () =
   let file_changed             = new file_changed () in
   (** Editor page *)
   let load                     = new load () in
-  let zz = 0 in
   let signals                  = new signals ~file_changed ~load in
   let buffer                   = new Ocaml_text.buffer ?file () in
   let sw, text_view, ocaml_view = create_view ~project ~buffer ?file () in

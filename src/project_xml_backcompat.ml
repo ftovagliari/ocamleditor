@@ -332,7 +332,7 @@ let read filename =
     | _ -> ()
   end;
   (* Translate ocamllib: "" -> 'ocamlc -where' *)
-  set_ocaml_home proj;
+  set_ocaml_env proj "";
   (*  *)
   proj;;
 

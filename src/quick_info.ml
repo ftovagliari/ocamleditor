@@ -25,6 +25,7 @@ end
 class type page = object
   method file : Editor_file.file option
   method ocaml_view : Ocaml_text.view
+  method project : Prj.t
 end
 
 type t = {
@@ -315,53 +316,53 @@ let show qi hover x y =
 let display qi tooltip_x tooltip_y start stop =
   !hover |> Option.iter begin fun hover ->
     if qi.view#has_focus then
-    try
-      let rstart = qi.view#get_iter_location start in
-      let _, ystart = qi.view#buffer_to_window_coords ~tag:`WIDGET
-          ~x:(Gdk.Rectangle.x rstart) ~y:(Gdk.Rectangle.y rstart) in
-      let x, y =
-        let pX, pY = Gdk.Window.get_pointer_location qi.view#misc#toplevel#misc#window in
-        let win = (match qi.view#get_window `WIDGET with None -> assert false | Some w -> w) in
-        let px, py = Gdk.Window.get_pointer_location win in
-        let enable_check = false in
-        let t = 15 in
-        if enable_check &&
-           not (px - t <= tooltip_x && tooltip_x <= px + t && py - t <= tooltip_y && tooltip_y <= py + t)
-        then raise (Printf.ksprintf invalid_arg "%d,%d %d,%d" tooltip_x tooltip_y px py);
-        match qi.show_at with
-        | Some (x, y) ->
-            qi.show_at <- None;
-            pX - px + x, pY - py + y
-        | _ ->
-            let _, lh = qi.view#get_line_yrange start in
-            pX (*- px + xstart*) - 13, pY - py + ystart + lh - qi.view#pixels_below_lines
-      in
-      (* The marks have a fixed name: GTK refuses to create them again if the previous ones are still there. *)
-      remove_highlight hover;
-      hover.range <-
-        Some (qi.view#as_gtext_view,
-              qi.view#buffer#create_mark ~name:"qi-start" start,
-              qi.view#buffer#create_mark ~name:"qi-stop" stop);
-      begin
-        match hover.range with
-        | Some (view, m_start, m_stop) ->
-            begin
-              try
-                let start = Gmisclib.Util.get_iter_at_mark_safe view#buffer#as_buffer m_start in
-                let stop = Gmisclib.Util.get_iter_at_mark_safe view#buffer#as_buffer m_stop in
-                GtkText.Buffer.apply_tag view#buffer#as_buffer Text_tag.main.quick_info#as_tag start stop
-              with Gmisclib_util.Mark_deleted -> Log.println `WARN "Mark_deleted"
-            end;
-        | _ -> ()
-      end;
-      Gaux.may (GWindow.toplevel qi.view) ~f:(fun x -> hover.window#set_transient_for x#as_window);
-      if not hover.has_scroll then
-        hover.window#resize ~width:1 ~height:1;
-      show qi hover x y;
-      qi.view#misc#set_has_tooltip qi.is_active;
-    with Invalid_argument _ as ex ->
-      qi.view#misc#set_has_tooltip qi.is_active;
-      Printf.printf " %s\n%!" (Printexc.to_string ex);
+      try
+        let rstart = qi.view#get_iter_location start in
+        let _, ystart = qi.view#buffer_to_window_coords ~tag:`WIDGET
+            ~x:(Gdk.Rectangle.x rstart) ~y:(Gdk.Rectangle.y rstart) in
+        let x, y =
+          let pX, pY = Gdk.Window.get_pointer_location qi.view#misc#toplevel#misc#window in
+          let win = (match qi.view#get_window `WIDGET with None -> assert false | Some w -> w) in
+          let px, py = Gdk.Window.get_pointer_location win in
+          let enable_check = false in
+          let t = 15 in
+          if enable_check &&
+             not (px - t <= tooltip_x && tooltip_x <= px + t && py - t <= tooltip_y && tooltip_y <= py + t)
+          then raise (Printf.ksprintf invalid_arg "%d,%d %d,%d" tooltip_x tooltip_y px py);
+          match qi.show_at with
+          | Some (x, y) ->
+              qi.show_at <- None;
+              pX - px + x, pY - py + y
+          | _ ->
+              let _, lh = qi.view#get_line_yrange start in
+              pX (*- px + xstart*) - 13, pY - py + ystart + lh - qi.view#pixels_below_lines
+        in
+        (* The marks have a fixed name: GTK refuses to create them again if the previous ones are still there. *)
+        remove_highlight hover;
+        hover.range <-
+          Some (qi.view#as_gtext_view,
+                qi.view#buffer#create_mark ~name:"qi-start" start,
+                qi.view#buffer#create_mark ~name:"qi-stop" stop);
+        begin
+          match hover.range with
+          | Some (view, m_start, m_stop) ->
+              begin
+                try
+                  let start = Gmisclib.Util.get_iter_at_mark_safe view#buffer#as_buffer m_start in
+                  let stop = Gmisclib.Util.get_iter_at_mark_safe view#buffer#as_buffer m_stop in
+                  GtkText.Buffer.apply_tag view#buffer#as_buffer Text_tag.main.quick_info#as_tag start stop
+                with Gmisclib_util.Mark_deleted -> Log.println `WARN "Mark_deleted"
+              end;
+          | _ -> ()
+        end;
+        Gaux.may (GWindow.toplevel qi.view) ~f:(fun x -> hover.window#set_transient_for x#as_window);
+        if not hover.has_scroll then
+          hover.window#resize ~width:1 ~height:1;
+        show qi hover x y;
+        qi.view#misc#set_has_tooltip qi.is_active;
+      with Invalid_argument _ as ex ->
+        qi.view#misc#set_has_tooltip qi.is_active;
+        Printf.printf " %s\n%!" (Printexc.to_string ex);
   end
 
 let get_iter_at_line (buffer : GText.buffer) pos =

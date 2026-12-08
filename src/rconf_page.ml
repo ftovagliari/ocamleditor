@@ -151,11 +151,8 @@ class view ~target_list ?packing () =
       end;
       let activatable = List.map (fun (e, v) -> e, true, v) in
       entry_args#set_entries (rc.Rconf.args |> activatable);
+      entry_env#set_entries (rc.Rconf.env |> activatable);
       entry_env#set_replace rc.Rconf.env_replace;
-      Opam.env ~switch:target_list#project.Prj.local.Prj.opam_switch
-      |> List.map (fun e -> true, false, e)
-      |> ((@) (rc.Rconf.env |> activatable))
-      |> entry_env#set_entries;
 
     method entry_name = entry_name
     method combo_bc = combo_bc

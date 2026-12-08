@@ -31,7 +31,7 @@ class widget ?height ?packing () =
   let col_activatable  = cols#add Gobject.Data.boolean in
   let col_value        = cols#add Gobject.Data.string in
   let model            = GTree.list_store cols in
-  let renderer         = GTree.cell_renderer_text [`EDITABLE true] in
+  let renderer         = GTree.cell_renderer_text [(*`EDITABLE true*)] in
   let renderer_checked = GTree.cell_renderer_toggle [] in
   let vc_value         = GTree.view_column ~renderer:(renderer, ["text", col_value]) ~title:"" () in
   let vc_checked       = GTree.view_column ~renderer:(renderer_checked, ["active", col_checked; "activatable", col_activatable]) ~title:"" () in
@@ -96,6 +96,7 @@ class widget ?height ?packing () =
       if last < 0 || (model#get ~row:(model#get_iter (GTree.Path.create [last])) ~column:col_value) <> "" then begin
         let row = model#append () in
         model#set ~row ~column:col_checked false;
+        model#set ~row ~column:col_activatable true;
         model#set ~row ~column:col_value "";
         row
       end else (model#get_iter (GTree.Path.create [last]))
@@ -116,6 +117,9 @@ class widget ?height ?packing () =
       with Failure _ -> ()
 
     initializer
+      vc_value#add_attribute renderer "editable" col_activatable;
+      (*vc_value#add_attribute renderer "sensitive" col_activatable;
+        vc_checked#add_attribute renderer_checked "sensitive" col_activatable;*)
       let is_last path =
         let last = self#count () - 1 in
         let last = GTree.Path.create [last] in

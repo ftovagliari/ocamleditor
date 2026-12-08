@@ -67,7 +67,7 @@ let expander_open = "\u{f47c}" (**  *)
 
 let expander_closed = "\u{f460}" (**  *)
 
-let find_references = "\u{e113}" (**  *)
+let find_references = "\u{e113}\u{2005}" (**  *)
 
 let find_definition = "\u{e112}" (**  *)
 

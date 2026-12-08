@@ -12,6 +12,8 @@ type json_string = string
 let execute_async filename source_code command =
   let cmd_line = "ocamlmerlin" :: "server" :: command @ [ "-thread"; "-filename"; filename ] in
   Log.println `INFO "%s" (cmd_line |> String.concat " ");
+  if !Log.verbosity <= `DEBUG then
+    Sys.command "ocamlmerlin -version" |> ignore;
   let (ic, oc, _) as channels = Unix.open_process_full (cmd_line |> String.concat " ") (Unix.environment ()) in
   try
     output_string oc source_code;

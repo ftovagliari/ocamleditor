@@ -71,7 +71,6 @@ let main () =
   let jobs = ref 0 in
   let serial = ref false in
   let verbose = ref 2 in
-  let opam_switch = ref "" in
   let add_target x = toplevel_modules := x :: !toplevel_modules in
   let add_compilation x () = compilation := x :: !compilation in
   let set_run_args x = run_args := x :: !run_args in
@@ -95,7 +94,6 @@ let main () =
     enabled := check_restrictions restr
   in
   let speclist = Arg.align [
-      ("-switch",      Set_string opam_switch,          " Choose opam switch.");
       ("-byt",         Unit (add_compilation Bytecode), " Bytecode compilation (default).");
       ("-opt",         Unit (add_compilation Native),   " Native-code compilation.");
       ("-c",           Set compile_only,                " Compile only.");
@@ -247,13 +245,7 @@ let main () =
       end;
     end
   in
-  let apply_opam_switch switch =
-    Opam.env ~switch
-    |> List.iter (fun nv ->
-        String.split_first ~sep:"=" nv
-        |> Option.iter (fun (name, value) -> Unix.putenv name value))
-  in
-  if String.trim !opam_switch <> "" then apply_opam_switch !opam_switch;
+  Sys.command "ocamlc -v" |> ignore;
   if !verbose >= 3 then Oebuild_util.crono ~label:"Build time" main' () else main' ()
 
 let _ = main ()
