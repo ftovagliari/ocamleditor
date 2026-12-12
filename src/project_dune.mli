@@ -67,3 +67,6 @@ val dry_run : bool ref
     corresponds to any target or rule is removed. Directories with neither are
     never touched. *)
 val write : Prj.t -> outcome
+
+val sanitize : ?sep:char -> string -> string
+

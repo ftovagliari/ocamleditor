@@ -206,7 +206,7 @@ class widget ~editor ?(callback=ignore) ~project ?page_num ?packing ?show () =
   object (self)
     inherit GObj.widget box#as_widget
 
-    val project_changed = new project_changed ()
+    val project_saved = new project_saved ()
     val project_name_changed = new project_name_changed ()
     val show = new show ()
 
@@ -258,7 +258,7 @@ class widget ~editor ?(callback=ignore) ~project ?page_num ?packing ?show () =
         callback project;
         GtkThread.sync (Project.save ~editor) project;
         GtkThread.async Project.refresh project;
-        GtkThread.sync project_changed#call project;
+        GtkThread.sync project_saved#call ();
         (*  *)
         GtkThread.sync target_page#set_changed false;
         Gmisclib.Idle.add target_list#reset;
@@ -269,13 +269,6 @@ class widget ~editor ?(callback=ignore) ~project ?page_num ?packing ?show () =
           List.iter begin fun page ->
             page#compile_buffer ?join:None ();
             page#error_manager#remove_tag();
-            (* TODO: Lablgtk3 issue *)
-            (*page#global_gutter#misc#draw (Some (Gdk.Rectangle.create
-                                                  ~x:page#global_gutter#misc#allocation.Gtk.x
-                                                  ~y:page#global_gutter#misc#allocation.Gtk.y
-                                                  ~width:page#global_gutter#misc#allocation.Gtk.width
-                                                  ~height:page#global_gutter#misc#allocation.Gtk.height
-                                               ))*)
           end editor#pages;
         end
       with
@@ -286,7 +279,7 @@ class widget ~editor ?(callback=ignore) ~project ?page_num ?packing ?show () =
 
     method goto_page = stack#set_visible_child_name
 
-    method connect = new signals ~project_changed ~project_name_changed ~show
+    method connect = new signals ~project_saved ~project_name_changed ~show
 
     initializer
       self#reset();
@@ -333,17 +326,17 @@ class widget ~editor ?(callback=ignore) ~project ?page_num ?packing ?show () =
 
   end
 
-and project_changed () = object inherit [Prj.t] GUtil.signal () end
+and project_saved () = object inherit [unit] GUtil.signal () end
 and project_name_changed () = object inherit [string] GUtil.signal () end
 and show () = object inherit [unit] GUtil.signal () end
 
-and signals ~project_changed ~project_name_changed ~show =
+and signals ~project_saved ~project_name_changed ~show =
   object
     inherit GUtil.ml_signals [
-        project_changed#disconnect;
+        project_saved#disconnect;
         project_name_changed#disconnect;
         show#disconnect]
-    method project_changed = project_changed#connect ~after
+    method project_saved = project_saved#connect ~after
     method project_name_changed = project_name_changed#connect ~after
     method show = show#connect ~after
   end

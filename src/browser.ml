@@ -58,7 +58,7 @@ class browser window =
   let _ = GMisc.separator `VERTICAL ~packing:toolbox#pack () in
   (*  *)
   let ebox_project_name = GBin.event_box ~packing:(menubarbox#pack ~expand:false) () in
-  let label_project_name = GMisc.label ~markup:"" ~xpad:5 ~packing:ebox_project_name#add () in
+  let label_project_name = GMisc.label ~markup:"" ~xpad:5 ~ellipsize:`END ~packing:ebox_project_name#add () in
   (* Status bar *)
   let statusbar = new Statusbar.widget () in
   let membar = new Graph.uss_histogram ~packing:(statusbar#pack ~from:`START) ~enabled:preferences#get.Settings_t.memory_graph () in
@@ -105,8 +105,9 @@ class browser window =
   let _ = button_menu_reset#set_focus_on_click false in
 
   let button_menu_exit = GButton.button ~relief:`NONE ~packing:hbox_menu_buttons#pack () in
-  let _ = Gtk_util.label_icon ~packing:button_menu_exit#add Icon_set.window_close in
-  let _ = button_menu_exit#misc#set_name "windowbutton" in
+  let label_exit = Gtk_util.label_icon ~packing:button_menu_exit#add Icon_set.window_close in
+  let _ = button_menu_exit#misc#style_context#add_class "close" in
+  let _ = button_menu_exit#misc#style_context#add_class "windowbutton" in
   let _ = button_menu_exit#set_focus_on_click false in
 
   object (self)
@@ -286,10 +287,6 @@ class browser window =
           end;
         with Not_found ->
           let window, widget = Project_properties.create ~editor ?page_num ~show () in
-          (* "widget" (the "Project Properties" dialog) is cached, then
-             browser#current_project and the project instance stored in the dialog can
-             be different objects (i.e. after a project switch in the IDE).  *)
-          ignore (widget#connect#project_changed ~callback:(fun proj -> current_project#set (Some proj)));
           ignore (window#connect#destroy ~callback:(fun _ -> remove_from_cache()));
           ignore (window#misc#connect#hide ~callback:begin fun () ->
               toolbar#update current_project#get;
@@ -332,7 +329,28 @@ class browser window =
         end ()
       in
       window#set_modal true;
-      ignore (widget#connect#project_changed ~callback:(fun proj -> current_project#set (Some proj)));
+      ignore (widget#connect#project_saved ~callback:(fun () -> current_project#set (Some new_project)));
+
+    method dialog_project_new_from_template () =
+      let@ parent_folder, project_name, template = Dialog_project_template.window () in
+      self#project_close();
+      let filename = parent_folder // project_name // (project_name^Prj.default_extension) in
+      let new_project = Project.create ~filename () in
+      Project_template.apply new_project template;
+      Project.save ~editor new_project;
+      Project_template.write_files new_project template;
+      self#project_open filename |> ignore;
+      new_project.targets
+      |> List.find_opt (fun t -> t.Target.default)
+      |> Option.iter (Task_console.exec ~editor ~with_deps:true `COMPILE);
+      current_project#set (Some new_project);
+      let src = Project.Path.src new_project in
+      template.Project_template.files
+      |> List.iter begin fun (name, _) ->
+        let filename = src // name in
+        editor#open_file ~active:true ~offset:0 filename |> ignore;
+      end;
+      Project_dune.write new_project |> ignore;
 
     method dialog_file_new = Dialog_file_new.show ~editor:self#editor;
 

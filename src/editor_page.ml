@@ -545,23 +545,27 @@ class page ?file ~project ~offset ~editor () =
         | _ -> ()
       end |> ignore;
       (* After focus_in, check if the file is changed on disk *)
-      ignore (text_view#event#connect#after#focus_in ~callback:begin fun _ ->
-          Gaux.may self#file ~f:begin fun f ->
-            if f#exists && f#changed then
-              if buffer#modified then begin
-                let message = "File\n" ^ self#get_filename^"\nchanged on disk, reload?" in
-                let yes = "Reload", self#revert in
-                let no = "Do Not Reload", (fun () -> self#set_file (Some f)) in
-                ignore (Dialog.confirm ~title:"Reload File" ~message ~yes ~no self);
-              end else self#revert();
-            self#set_read_only f#is_readonly;
-            if read_only then begin
-              editorbar#modified#set_label Icon_set.file_status_readonly;
-              editorbar#modified#misc#set_tooltip_text "Read-only"
-            end;
+      text_view#event#connect#after#focus_in ~callback:begin fun _ ->
+        outline#start_monitor();
+        Gaux.may self#file ~f:begin fun f ->
+          if f#exists && f#changed then
+            if buffer#modified then begin
+              let message = "File\n" ^ self#get_filename^"\nchanged on disk, reload?" in
+              let yes = "Reload", self#revert in
+              let no = "Do Not Reload", (fun () -> self#set_file (Some f)) in
+              ignore (Dialog.confirm ~title:"Reload File" ~message ~yes ~no self);
+            end else self#revert();
+          self#set_read_only f#is_readonly;
+          if read_only then begin
+            editorbar#modified#set_label Icon_set.file_status_readonly;
+            editorbar#modified#misc#set_tooltip_text "Read-only"
           end;
-          false
-        end);
+        end;
+        false
+      end |> ignore;
+      text_view#event#connect#focus_out ~callback:(fun _ ->
+          outline#stop_monitor();
+          false) |> ignore;
       (* Hyperlinks *)
       let current_hyperlink_exists = ref false in
       let remove_hover = ref None in

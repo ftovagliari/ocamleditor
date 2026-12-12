@@ -55,7 +55,7 @@ let search_remove = "\u{eb3b}" (**  *)
 
 let search_again = "\u{f0349}" (** 󰍉 *)
 
-let search_find_all = "\u{f13b8}" (** 󱎸 *)
+let search_find_all = "\u{f13b8}\u{2005}" (** 󱎸 *)
 
 let detach_window = "\u{eb23}" (**  *)
 

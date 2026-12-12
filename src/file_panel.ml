@@ -182,7 +182,7 @@ class widget ~(editor : Editor.editor) ?packing () =
                   let path = model#get_path child in
                   if rest = [] then begin
                     view#selection#select_path path;
-                    view#scroll_to_cell path vc
+                    view#scroll_to_cell ~align:(0., 0.) path vc
                   end else begin
                     ignore (view#expand_row path);
                     go (Some child) rest

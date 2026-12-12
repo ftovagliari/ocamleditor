@@ -67,6 +67,7 @@ let register ~browser =
     ignore (Command.register ~id:("file." ^ id) ~label ?label_fn ?accels ?enabled run)
   in
   reg "new_project" "New Project..." browser#dialog_project_new;
+  reg "new_project_from_template" "New Project from Template..." browser#dialog_project_new_from_template;
   reg "new_file" "New File..." ~accels:[ctrl, GdkKeysyms._n] ~enabled:has_project browser#dialog_file_new;
   reg "open_project" "Open Project..." ~accels:[ctrl_shift, GdkKeysyms._o] browser#dialog_project_open;
   reg "open_file" "Open File..." ~accels:[ctrl, GdkKeysyms._o] editor#dialog_file_open;
@@ -147,7 +148,7 @@ let create ~browser ~group =
       ~fill:(fun submenu -> file_recent_callback ~file_recent_menu:submenu editor; [])
   in
   Menu_builder.create ~group ~label:"File" Menu_builder.[
-      item "file.new_project"; item "file.new_file";
+      item "file.new_project"; item "file.new_project_from_template"; item "file.new_file";
       separator;
       item "file.open_project"; item "file.open_file"; item "file.open_remote";
       custom recent;

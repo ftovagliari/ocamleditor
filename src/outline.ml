@@ -40,15 +40,17 @@ let get_iter_at_linechar (buffer : GText.buffer) pos =
 
 
 class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
-  let merlin text func = func ~filename:buffer#filename ~buffer:text in
+  let merlin (text : string) func = func ~filename:buffer#filename ~buffer:text in
   object (self)
     val mutable outline = []
     val mutable timer_id = None
     val mutable last_refresh_time = 0.0
     val reset = new reset()
     val changes = new changes()
+
     method get = outline
-    method is_valid = buffer#last_edit_time < last_refresh_time || timer_id = None
+
+    method is_valid = timer_id = None || buffer#last_edit_time < last_refresh_time
 
     method private add_other_class_items =
       let merlin_pos_of_offset a start =
@@ -213,7 +215,8 @@ class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
     method start_monitor () =
       match timer_id with
       | None ->
-          timer_id <- Some (Gmisclib.Timeout.add __FUNCTION__ ~ms:100 ~callback:(fun () -> self#update(); true));
+          Log.println `DEBUG "%s %s" __FUNCTION__ buffer#filename;
+          timer_id <- Some (Gmisclib.Timeout.add __FUNCTION__ ~ms:200 ~callback:(fun () -> self#update(); true));
       | _ -> ()
 
     method stop_monitor () =
@@ -223,6 +226,7 @@ class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
         | Some id ->
             timer_id <- None;
             last_refresh_time <- 0.0;
+            Log.println `DEBUG "%s %s" __FUNCTION__ buffer#filename;
             Gmisclib.Timeout.remove id
       end;
 
@@ -368,12 +372,6 @@ class view ~(outline : Oe.outline) ~(source_view : Ocaml_text.view) ?packing () 
         nodes_expanded <- nodes_expanded |> List.filter ((<>) node_path);
       end |> ignore;
       (* Focus *)
-      source_view#event#connect#focus_in ~callback:(fun _ ->
-          outline#start_monitor();
-          false) |> ignore;
-      source_view#event#connect#focus_out ~callback:(fun _ ->
-          outline#stop_monitor();
-          false) |> ignore;
       let sig_focus_in =
         source_view#event#connect#focus_in ~callback:(fun _ ->
             self#set_follow_cursor tool_follow_cursor#get_active;

@@ -246,7 +246,8 @@ class view ~project ~target_list ?packing () =
 
   (** Dependencies Tab *)
   let vbox = GPack.vbox ~border_width:8 ~spacing:13 () in
-  let _ = nb#append_page ~tab_label:(GMisc.label ~text:"Target Dependencies" ())#coerce vbox#coerce in
+  let label_tg_deps = GMisc.label ~markup:"Target Dependencies" () in
+  let _ = nb#append_page ~tab_label:label_tg_deps#coerce vbox#coerce in
   let widget_deps = Target_page_deps.create ~target_list ~packing:vbox#add () in
 
   (** Conditions Tab *)
@@ -553,6 +554,8 @@ class view ~project ~target_list ?packing () =
     method private update update_func () =
       Gaux.may target ~f:begin fun tg ->
         update_func tg;
+        let sup = if tg.dependencies = [] then "<sup><span alpha='1%'>0</span></sup>" else sprintf "<sup>%d</sup>" (List.length tg.dependencies) in
+        label_tg_deps#set_label (sprintf "Target Dependencies %s" sup);
         build_settings_vbox#misc#set_sensitive (tg.target_type <> External && not tg.readonly);
         check_is_fl_package#misc#set_sensitive (tg.target_type <> External && not tg.readonly);
         target_vbox#misc#set_sensitive (not tg.readonly);

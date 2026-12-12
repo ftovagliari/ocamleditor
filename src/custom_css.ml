@@ -39,6 +39,7 @@ let apply () =
   let bg_sel_color, _ = get_editor_selection_colors() in
   current_provider := Some begin
       css_provider_from_data (sprintf {|
+        .windowbutton.close:hover { background-color: red; color: white; }
         #main-toolbar {
           padding: 0px;
           margin: 0px;
