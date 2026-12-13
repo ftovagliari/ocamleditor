@@ -609,25 +609,19 @@ class browser window =
         page#quick_info_at_iter iter
       end
 
-    method create_menu_history dir ~menu =
+    method create_menu_history dir split_button =
       let history = match dir with
         | `BACK -> Location_history.get_history_backward editor#location_history
         | `FORWARD -> Location_history.get_history_forward editor#location_history
       in
       try
-        List.iter begin (*let i = ref 0 in*) fun entry ->
+        history |> List.iter begin fun entry ->
           let label = Location_history.string_of_location entry in
-          let label = if entry.Location_history.kind = `EDIT then label ^ "*" else label in
-          let mi = GMenu.menu_item ~label ~packing:menu#add () in
-          ignore (mi#connect#activate ~callback:(fun () -> self#goto_location (`LOCATION entry)));
-          (*if !i >= 30 then (raise Exit) else (incr i)*)
-        end history;
-        if List.length history = 0 then begin
-          try
-            let sep = List.hd (List.tl menu#all_children) in
-            menu#remove sep
-          with _ -> ()
-        end
+          let alpha = if entry.Location_history.kind = `EDIT then "100%" else "1%" in
+          let markup = sprintf "<span alpha='%s'>%s\u{2004}\u{2002}</span>%s" alpha Icon_set.edit label in
+          split_button#add_entry
+            (Split_button.Item (markup, fun () -> self#goto_location (`LOCATION entry)));
+        end;
       with Exit -> ()
 
     method with_current_project f = match current_project#get with Some p -> f p | _ -> ()

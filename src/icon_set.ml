@@ -103,14 +103,6 @@ let editor_line_number = "\u{e0a1}\u{2009}" (**  *)
 
 let editor_column_number = "<small>\u{e0a3}</small>\u{2009}" (**  *)
 
-let git_unpushed = "\u{eaa1}" (**  *)
-
-let git_pending = "\u{ea73}" (**  *)
-
-let git_branch = "\u{f062c}" (** 󰘬 *)
-
-let git_path = "\u{e65d}" ^ " " (**  *)
-
 let opam_switch = sprintf "<span size='large'>%s </span>" "\u{e67a}" (**  *)
 
 let console_clear = "\u{eabf}" (**  *)
@@ -165,7 +157,7 @@ let refresh = "\u{eb37}" (**  *)
 
 let history = "\u{f02da}" (** 󰋚 *)
 
-let edit = "\u{f03eb}" (** 󰏫 *)
+let edit = "" (**  *)
 
 let delete = "\u{f01b4}" (** 󰆴 *)
 
@@ -212,3 +204,12 @@ let file_tree_md = "" (**  *)
 let file_tree_opam = "\u{e84e}" (**  *)
 
 let file_tree_other = "" (**  *)
+
+let git_unpushed = "\u{eaa1}" (**  *)
+
+let git_pending = edit
+
+let git_branch = "\u{f062c}" (** 󰘬 *)
+
+let git_path = "\u{e65d}" ^ " " (**  *)
+

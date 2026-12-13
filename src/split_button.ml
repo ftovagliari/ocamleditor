@@ -148,11 +148,13 @@ class split_button ~(label:GMisc.label) ?(entries=[]) ?(menu_only=false) ?packin
           sep#misc#show ();
       | Item (markup, cb) ->
           let mi = GButton.button ~relief:`NONE ~packing:menu#add () in
-          let _ = GMisc.label ~markup ~xalign:0. ~packing:mi#add () in
+          let label = GMisc.label ~xalign:0. ~packing:mi#add () in
           let callback () =
             cb();
             Gmisclib.Timeout.add_once "" ~ms:200 ~callback:popover#popdown  |> ignore;
           in
+          label#set_use_markup true;
+          label#set_label markup;
           mi#set_can_focus false;
           !!mi <== ["split-button"; "menu-item"];
           mi#connect#clicked ~callback |> ignore;

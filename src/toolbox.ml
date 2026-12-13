@@ -142,9 +142,9 @@ let specs ~browser =
     (fun () -> browser#toolbar#compile_current browser),
     None;
 
-    2000, `BUILD,          BM, L (Icon_set.toolbar_build, None), "Build...",
+    2000, `BUILD,          SB (Icon_set.toolbar_build, None, browser#toolbar#build_menu browser), N, "Build...",
     (fun () -> browser#toolbar#build_current browser),
-    Some (browser#toolbar#build_menu browser);
+    None;
 
     2100, `BUILD_DEP,      M, N, "Build Dep.",
     begin fun () ->
@@ -168,9 +168,9 @@ let specs ~browser =
         end
       end);
 
-    2200, `RUN,            BM, L (Icon_set.toolbar_run, Some "forestgreen"), "Run...",
+    2200, `RUN,            SB (Icon_set.toolbar_run, Some "forestgreen", browser#toolbar#run_menu browser), N, "Run...",
     (fun () -> browser#toolbar#run_current browser),
-    Some (browser#toolbar#run_menu browser);
+    None;
   ]
 
 (** items *)
