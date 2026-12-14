@@ -106,6 +106,11 @@ class manager ~(buffer : GText.buffer) =
 
       (* Before delete *)
       sign_delete <- buffer#connect#delete_range ~callback:begin fun ~start ~stop ->
+          (* Deleting the selection is always a separate action: it must not be merged with a
+             pending Del/Backspace action, because its text would overwrite the pending one. *)
+          let is_selection =
+            let b1, b2 = buffer#selection_bounds in b1#equal start && b2#equal stop
+          in
           let delete_action =
             match [@warning "-4"] pending_action with
             | Some ((Insert a) as pending) ->
@@ -113,7 +118,7 @@ class manager ~(buffer : GText.buffer) =
                 {text=""; where=start#offset; bounds=(0,0); prev=start#offset}
             | Some ((Delete action) as pending) ->
                 let prev = buffer#get_iter (`OFFSET action.prev) in
-                if not (start#equal prev) && not (stop#equal prev) then begin
+                if is_selection || (not (start#equal prev) && not (stop#equal prev)) then begin
                   self#push pending (action.where, action.where);
                   {text=""; where=start#offset; bounds=(0,0); prev=start#offset}
                 end else begin
@@ -125,8 +130,7 @@ class manager ~(buffer : GText.buffer) =
           in
           pending_action <- Some (Delete delete_action);
           if current_stack == undos then (can_undo_changed#call self#can_undo) else (can_redo_changed#call self#can_redo);
-          let b1, b2 = buffer#selection_bounds in
-          if b1#equal start && b2#equal stop then begin
+          if is_selection then begin
             (* Selected text *)
             let text = buffer#get_text ~start ~stop () in
             let length = Glib.Utf8.length text in
