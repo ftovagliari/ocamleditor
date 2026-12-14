@@ -20,297 +20,140 @@
 
 *)
 
+(** Undo manager for [GText.buffer]: a thin adapter over {!Undo_history}. *)
+
 open GUtil
-
-(** TODO: Investigate the use of GADT for type action, to reduce the use of `assert false` *)
-type action =
-  | Insert      of action_insert
-  | Delete      of action_delete
-  | Begin_block of string (* Block name *)
-  | End_block   of string (* Block name *)
-  | Func        of ((unit -> bool) * (unit -> bool))
-  (* If the first function (f) returns false its inverse function (g) is not stored in the
-     undo stack: the undo manager only applies f and discards g. *)
-
-and action_insert = {
-  mutable pos : int; (* Where to delete *)
-  mutable length : int;
-}
-
-and action_delete = {
-  mutable text   : string;    (* Text deleted *)
-  mutable where  : int;       (* Where to reinsert *)
-  mutable bounds : int * int; (* Selection bounds *)
-  mutable prev   : int;       (* Previous delete position in the same action *)
-}
+module H = Undo_history
 
 class manager ~(buffer : GText.buffer) =
-  let undos = Stack.create () in
-  let redos = Stack.create () in
+  let iter offset = buffer#get_iter (`OFFSET offset) in
+  let selection () =
+    (buffer#get_iter `INSERT)#offset, (buffer#get_iter `SEL_BOUND)#offset in
+  let select (ins, bound) = buffer#select_range (iter ins) (iter bound) in
+  (* True while we change the buffer ourselves: nothing must be recorded. *)
+  let replaying = ref false in
+  let silently f =
+    let was = !replaying in
+    replaying := true;
+    Fun.protect ~finally:(fun () -> replaying := was) f in
+  let rec apply = function
+    | H.Insert { pos; text } -> buffer#insert ~iter:(iter pos) text
+    | H.Delete { pos; text } ->
+        buffer#delete ~start:(iter pos) ~stop:(iter (pos + Glib.Utf8.length text))
+    | H.Custom c -> ignore (c.run ())
+    | H.Group changes -> List.iter apply changes in
   object (self)
     val undo = new signal ()
     val redo = new signal ()
     val can_undo_changed = new signal ()
     val can_redo_changed = new signal ()
-    val text_buffer = buffer#as_buffer
-    val mutable current_block_name = ""
-    val mutable current_stack = undos
-    val mutable pending_action : action option = None;
-    val mutable enabled = false
-    val mutable sign_insert = buffer#connect#insert_text ~callback:(fun _ _ -> ())
-    val mutable sign_delete = buffer#connect#delete_range ~callback:(fun ~start:_ ~stop:_ -> ())
+    val mutable history = H.empty
+    val mutable enabled = false (* undo is initially disabled *)
 
     initializer
-      GtkSignal.disconnect text_buffer sign_insert;
-      GtkSignal.disconnect text_buffer sign_delete;
-
-      (* Clear the redo stack at the beginning of a user action *)
-      ignore (buffer#connect#begin_user_action ~callback:begin fun () ->
-          if enabled then begin
-            current_stack <- undos;
-            Stack.clear redos;
-            can_redo_changed#call self#can_redo;
+      (* Both handlers run before the buffer is actually modified. *)
+      ignore (buffer#connect#insert_text ~callback:begin fun start text ->
+          if self#recording && text <> "" then begin
+            let pos = start#offset and length = Glib.Utf8.length text in
+            let stop = pos + length in
+            let kind = if length = 1 && text <> "\n" then H.Typing else H.Atomic in
+            self#record kind
+              { H.name = ""; change = H.Insert { pos; text };
+                before = selection (); after = stop, stop }
           end
         end);
-
-      (* Before insert *)
-      sign_insert <- buffer#connect#insert_text ~callback:begin fun start text ->
-          let length = Glib.Utf8.length text in
-          try
-            let insert_action =
-              match [@warning "-4"] pending_action with
-              | Some ((Insert a) as pending) when start#equal (buffer#get_iter (`OFFSET a.pos)) ->
-                  if length > 1 || text = "\n" then begin
-                    self#push pending (a.pos, a.pos);
-                    let pos = start#offset + length in
-                    self#push (Insert {pos=pos; length=length}) (pos, pos);
-                    pending_action <- None;
-                    raise Exit
-                  end else a
-              | Some ((Insert a) as pending) ->
-                  self#push pending (a.pos, a.pos);
-                  {pos=start#offset; length=0}
-              | Some ((Delete a) as pending) ->
-                  self#push pending (a.where, a.where);
-                  {pos=start#offset; length=0}
-              | None -> {pos=start#offset; length=0}
-              | _ -> assert false
-            in
-            insert_action.pos <- start#offset + length;
-            insert_action.length <- insert_action.length + length;
-            pending_action <- Some (Insert insert_action);
-            if current_stack == undos then (can_undo_changed#call self#can_undo)
-            else (can_redo_changed#call self#can_redo);
-          with Exit -> ()
-        end;
-
-      (* Before delete *)
-      sign_delete <- buffer#connect#delete_range ~callback:begin fun ~start ~stop ->
-          (* Deleting the selection is always a separate action: it must not be merged with a
-             pending Del/Backspace action, because its text would overwrite the pending one. *)
-          let is_selection =
-            let b1, b2 = buffer#selection_bounds in b1#equal start && b2#equal stop
-          in
-          let delete_action =
-            match [@warning "-4"] pending_action with
-            | Some ((Insert a) as pending) ->
-                self#push pending (a.pos, a.pos);
-                {text=""; where=start#offset; bounds=(0,0); prev=start#offset}
-            | Some ((Delete action) as pending) ->
-                let prev = buffer#get_iter (`OFFSET action.prev) in
-                if is_selection || (not (start#equal prev) && not (stop#equal prev)) then begin
-                  self#push pending (action.where, action.where);
-                  {text=""; where=start#offset; bounds=(0,0); prev=start#offset}
-                end else begin
-                  action.prev <- start#offset;
-                  action
-                end
-            | None -> {text=""; where=start#offset; bounds=(0,0); prev=start#offset}
-            | _ -> assert false
-          in
-          pending_action <- Some (Delete delete_action);
-          if current_stack == undos then (can_undo_changed#call self#can_undo) else (can_redo_changed#call self#can_redo);
-          if is_selection then begin
-            (* Selected text *)
+      ignore (buffer#connect#delete_range ~callback:begin fun ~start ~stop ->
+          if self#recording then begin
+            let pos = start#offset in
             let text = buffer#get_text ~start ~stop () in
-            let length = Glib.Utf8.length text in
-            delete_action.text <- text;
-            delete_action.bounds <- (length, 0);
-            self#push (Delete delete_action) (start#offset, start#offset);
-          end else if (start#equal (buffer#get_iter `INSERT)) then begin
-            (* Del *)
-            delete_action.text <- delete_action.text ^ (buffer#get_text ~start ~stop ());
-            delete_action.bounds <- (let b = fst delete_action.bounds in (b, b));
-          end else begin
-            (* Backspace *)
-            let text = buffer#get_text ~start ~stop () in
-            let length = Glib.Utf8.length text in
-            delete_action.text <- text ^ delete_action.text;
-            let b1 = (fst delete_action.bounds) + length in
-            let b2 = if length = 1 then b1 else 0 in
-            delete_action.bounds <- (b1, b2);
-            delete_action.where <- start#offset;
-          end;
-        end;
+            let sel_start, sel_stop = buffer#selection_bounds in
+            let is_selection = sel_start#equal start && sel_stop#equal stop in
+            self#record (if is_selection then H.Atomic else H.Typing)
+              { H.name = ""; change = H.Delete { pos; text };
+                before = selection (); after = pos, pos }
+          end
+        end)
 
-      (* The Undo and Redo signals *)
-      ignore (self#connect#undo ~callback:(fun ~name:_ -> self#pop undos));
-      ignore (self#connect#redo ~callback:(fun ~name:_ -> self#pop redos));
+    method private recording = enabled && not !replaying
 
-      (* Undo initially disabled *)
-      self#disable();
-
-    method private push pending (b1, b2) =
-      Stack.push (pending, b1, b2, Unix.gettimeofday()) current_stack;
-      pending_action <- None;
-      if current_stack == undos then (can_undo_changed#call self#can_undo) else (can_redo_changed#call self#can_redo);
-
-    method private push_pending_action () =
-      match [@warning "-4"] pending_action with
-      | None -> ()
-      | Some ((Insert a) as pending) -> self#push pending (a.pos, a.pos)
-      | Some ((Delete a) as pending) -> self#push pending (a.where, a.where)
-      | _ -> assert false
-
-    method private pop ?(in_block=false) stack =
-      let (action, b1, b2, t1) (*as pending*) = Stack.pop stack in
-      (* current_stack is used by the insert/delete handlers when activated by the undo/redo of popped actions. *)
-      current_stack <- (if stack == undos then redos else undos);
-      begin
-        match action with
-        | Insert action ->
-            let stop = buffer#get_iter (`OFFSET action.pos) in
-            buffer#delete ~start:(stop#backward_chars action.length) ~stop;
-            if in_block then (self#pop ~in_block stack)
-            else begin (* Pop all contiguous Inserts *)
-              try
-                begin
-                  match [@warning "-4"] Stack.top stack with
-                  | Insert _, _, _, t2 when abs_float(t1 -. t2) <= 0.2 -> self#pop stack
-                  | _ -> ()
-                end;
-              with Stack.Empty -> ()
-            end
-        | Delete action ->
-            let iter = buffer#get_iter (`OFFSET b1) in
-            buffer#insert ~iter action.text;
-            let where = buffer#get_iter (`OFFSET b1) in
-            if stack == undos then begin
-              let b1, b2 = action.bounds in
-              buffer#select_range (where#forward_chars b1) (where#forward_chars b2);
-            end;
-            if in_block then (self#pop ~in_block stack);
-        | End_block name ->
-            self#push (Begin_block name) (b1, b2);
-            self#pop ~in_block:true stack; (* Popping from End_block to Begin_block *)
-        | Begin_block name ->
-            self#push_pending_action();
-            self#push (End_block name) (b1, b2);
-            buffer#select_range (buffer#get_iter (`OFFSET b1)) (buffer#get_iter (`OFFSET b2));
-            (assert in_block);
-        | Func (f, g) ->
-            buffer#select_range (buffer#get_iter (`OFFSET b1)) (buffer#get_iter (`OFFSET b2));
-            self#disable();
-            let action =
-              if stack == undos then (ignore (g()); (Func (g, f))) else (ignore (f()); (Func (f, g)))
-            in
-            self#push action
-              ((buffer#get_iter `INSERT)#offset, (buffer#get_iter `SEL_BOUND)#offset);
-            self#enable();
-      end;
-      self#push_pending_action();
-      current_stack <- stack;
+    method private set_history h =
+      history <- h;
       can_undo_changed#call self#can_undo;
-      can_redo_changed#call self#can_redo;
+      can_redo_changed#call self#can_redo
 
-    method private revert stack =
-      if enabled then begin
-        self#push_pending_action();
-        if current_block_name <> "" then (self#end_block());
-        (*let opposite = if stack == undos then redos else undos in*)
-        if Stack.is_empty stack then begin
-          false
-        end else begin
-          let ins = (buffer#get_iter `INSERT) in
-          let sel = (buffer#get_iter `SEL_BOUND) in
-          let block_name, b1, b2 =
-            match [@warning "-4"] Stack.top stack with (* Cannot raise Stack.Empty *)
-            | (Begin_block name), b1, b2, _ -> name, b1, b2
-            | (End_block name), b1, b2, _ -> name, b1, b2
-            | _, b1, b2, _ -> "", b1, b2
-          in
-          let b1, b2 = (buffer#get_iter (`OFFSET b1)), (buffer#get_iter (`OFFSET b2)) in
-          if ins#equal b1 && sel#equal b2 then begin
-            if stack == undos then (undo#call block_name) else (redo#call block_name); (* pop *)
-            true
-          end else begin
-            buffer#select_range b1 b2;
-            false
-          end;
-        end;
-      end else false
+    method private record kind entry =
+      self#set_history (H.record ~len:Glib.Utf8.length kind entry history)
 
     method begin_block ~name =
-      if enabled && current_block_name = "" then
-        self#push_pending_action();
-      buffer#begin_user_action();
-      current_block_name <- name;
-      self#push (Begin_block name)
-        ((buffer#get_iter `INSERT)#offset, (buffer#get_iter `SEL_BOUND)#offset);
+      buffer#begin_user_action ();
+      history <- H.begin_block name (selection ()) history
 
     method end_block () =
-      if enabled && current_block_name <> "" then
-        self#push_pending_action();
-      begin
-        match [@warning "-4"] Stack.top current_stack with
-        | (Begin_block name), _, _, _ when name = current_block_name ->
-            ignore (Stack.pop current_stack) (* remove empty blocks from the stack *)
-        | _ ->
-            self#push (End_block current_block_name)
-              ((buffer#get_iter `INSERT)#offset, (buffer#get_iter `SEL_BOUND)#offset);
-      end;
-      current_block_name <- "";
-      buffer#end_user_action();
+      if history.H.frames <> [] then begin
+        self#set_history (H.end_block (selection ()) history);
+        buffer#end_user_action ()
+      end
+
+    method private close_blocks () =
+      while history.H.frames <> [] do self#end_block () done
 
     method func f ~inverse =
-      if enabled then
-        self#push_pending_action();
-      buffer#begin_user_action();
-      self#disable();
-      if f() then begin
-        self#push (Func (f, inverse))
-          ((buffer#get_iter `INSERT)#offset, (buffer#get_iter `SEL_BOUND)#offset);
-      end;
-      self#enable();
-      buffer#end_user_action();
+      buffer#begin_user_action ();
+      Fun.protect ~finally:buffer#end_user_action begin fun () ->
+        if not self#recording then ignore (f ())
+        else begin
+          let before = selection () in
+          if silently f then
+            self#record H.Atomic
+              { H.name = ""; change = H.Custom { run = f; revert = inverse };
+                before; after = selection () }
+        end
+      end
 
-    method enable () =
-      enabled <- true;
-      GtkSignal.handler_unblock text_buffer sign_delete;
-      GtkSignal.handler_unblock text_buffer sign_insert;
+    (* If the cursor is not where the change happened, the first call only
+       moves it there and returns [false]. *)
+    method private travel move orient notify =
+      enabled && begin
+        self#close_blocks ();
+        match move history with
+        | None -> false
+        | Some (entry, next) ->
+            let change, expected, target = orient entry in
+            if selection () <> expected then (select expected; false)
+            else begin
+              silently (fun () -> apply change);
+              select target;
+              self#set_history next;
+              notify#call entry.H.name;
+              true
+            end
+      end
+
+    method undo () =
+      self#travel H.undo (fun e -> H.invert e.H.change, e.H.after, e.H.before) undo
+
+    method redo () =
+      self#travel H.redo (fun e -> e.H.change, e.H.before, e.H.after) redo
+
+    method enable () = enabled <- true
 
     method disable () =
-      self#push_pending_action();
-      enabled <- false;
-      GtkSignal.handler_block text_buffer sign_delete;
-      GtkSignal.handler_block text_buffer sign_insert;
+      history <- H.seal history;
+      enabled <- false
 
     method is_enabled = enabled
+    method can_undo = H.can_undo history
+    method can_redo = H.can_redo history
 
-    method can_undo = (not (Stack.is_empty undos))
-                      || (match pending_action with Some _ when current_stack == undos -> true | _ -> false)
+    (** Maximum number of undo steps; applied from the next change on. *)
+    method set_limit n = history <- { history with H.limit = max 1 n }
 
-    method can_redo = (not (Stack.is_empty redos))
-                      || (match pending_action with Some _ when current_stack == redos -> true | _ -> false)
-
-    method redo () = self#revert redos
-    method undo () = self#revert undos
-
-    method length = Stack.length undos, Stack.length redos
+    method length = List.length history.H.past, List.length history.H.future
 
     method stats =
-      Stack.length undos, Obj.reachable_words (Obj.repr undos) * 8,
-      Stack.length redos, Obj.reachable_words (Obj.repr redos) * 8
+      let bytes x = Obj.reachable_words (Obj.repr x) * (Sys.word_size / 8) in
+      List.length history.H.past, bytes history.H.past,
+      List.length history.H.future, bytes history.H.future
 
     method connect = new manager_signals ~undo ~redo ~can_undo_changed ~can_redo_changed
   end
@@ -323,16 +166,3 @@ and manager_signals ~undo ~redo ~can_undo_changed ~can_redo_changed =
     method undo ~callback = undo#connect ~after ~callback:(fun name -> callback ~name)
     method redo ~callback = redo#connect ~after ~callback:(fun name -> callback ~name)
   end
-
-
-
-
-
-
-
-
-
-
-
-
-
