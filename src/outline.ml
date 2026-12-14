@@ -45,6 +45,9 @@ class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
     val mutable outline = []
     val mutable timer_id = None
     val mutable last_refresh_time = 0.0
+    val mutable requested = 0 (* number of the last update started *)
+    val mutable committed = 0 (* number of the last update applied *)
+    val mutable reset_pending = false
     val reset = new reset()
     val changes = new changes()
 
@@ -156,6 +159,9 @@ class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
       if not self#is_valid || force then begin
         let source_code = buffer#get_text () in
         last_refresh_time <- Unix.gettimeofday();
+        requested <- requested + 1;
+        let request = requested in
+        reset_pending <- reset_pending || force;
         (merlin source_code)@@Merlin.outline
         |> Async.start_with_continuation ~name:__FUNCTION__ begin function
         | Merlin.Ok (ol : Merlin_t.outline list) ->
@@ -183,31 +189,37 @@ class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
               end
             in
 
-            Prf.register Prf.outline_initializer begin fun () ->
-              iter_depth_first begin fun parent node ->
-                parent |> Option.iter (fun p -> node.ol_level <- p.ol_level + 1);
-                node.ol_parent <- parent;
-                self#add_other_class_items parent node
-              end None ol
-            end ();
-
-            if force then begin
-              last_refresh_time <- 0.0;
-              GtkThread.sync reset#call ();
-            end;
-            let ol = List.rev_append comments ol in
-            let diff = compare_outlines (if force then [] else outline) ol in
-            if diff.changed <> [] ||  diff.added <> [] || diff.removed <> [] then begin
-              Log.println `DEBUG "%a" (fun oc diff ->
-                  output_string oc
-                    (sprintf "-------> DIFF (%d, %d, %d), %b, force=%b"
-                       (List.length diff.added) (List.length diff.removed) (List.length diff.changed) self#is_valid force))
-                diff;
-              outline <- ol;
-              GtkThread.async changes#call diff;
-            end;
+            (* [outline] and the view must be touched only by the main thread. *)
+            GtkThread.async begin fun () ->
+              if request > committed then begin
+                committed <- request;
+                self#commit ~comments ol
+              end
+            end ()
         | Merlin.Failure _ | Merlin.Error _ -> ()
         end
+      end
+
+    method private commit ~comments (ol : Merlin_t.outline list) =
+      Prf.register Prf.outline_initializer begin fun () ->
+        iter_depth_first begin fun parent node ->
+          parent |> Option.iter (fun p -> node.ol_level <- p.ol_level + 1);
+          node.ol_parent <- parent;
+          self#add_other_class_items parent node
+        end None ol
+      end ();
+      if reset_pending then begin
+        reset_pending <- false;
+        outline <- [];
+        reset#call ();
+      end;
+      let ol = List.rev_append comments ol in
+      let diff = compare_outlines outline ol in
+      if diff <> Outline_diff.empty then begin
+        Log.println `DEBUG "-------> DIFF (%d, %d, %d)"
+          (List.length diff.added) (List.length diff.removed) (List.length diff.changed);
+        outline <- ol;
+        changes#call diff;
       end
 
     method refresh () = self#update ~force:true ()
@@ -274,11 +286,11 @@ class view ~(outline : Oe.outline) ~(source_view : Ocaml_text.view) ?packing () 
   let _                      = view#selection#set_mode `SINGLE in
   let _                      = view#misc#set_property "enable-tree-lines" (`BOOL true) in
   let _                      = model#set_sort_column_id col_line.GTree.index `ASCENDING in
+  (* A reference is invalidated when its row, or an ancestor of it, is removed. *)
   let find_ref (path : node_path) =
-    let rref = PathHashtbl.find_opt iter_table path in
-    if rref <> None && not (Option.get rref)#valid then
-      Log.println `ERROR "%s: row_reference is not valid." __FUNCTION__;
-    rref
+    match PathHashtbl.find_opt iter_table path with
+    | Some rref when rref#valid -> Some rref
+    | _ -> None
   in
   let register_ref path rref = PathHashtbl.replace iter_table path rref in
   let unregister_ref (path : node_path) = PathHashtbl.remove iter_table path in
@@ -286,33 +298,17 @@ class view ~(outline : Oe.outline) ~(source_view : Ocaml_text.view) ?packing () 
   let print_ref_table () =
     PathHashtbl.iter (fun node_path _ -> Printf.printf "%s\n%!" (string_of_path node_path)) iter_table
   in
-  let make_new_path (old_path : node_path) (new_node : outline) : node_path =
-    match List.rev old_path with
-    | [] -> []
-    | last_id :: rest_rev ->
-        let parent_path = List.rev rest_rev in
-        let new_id = {
-          name = new_node.ol_name;
-          kind = new_node.ol_kind;
-          occurrence = last_id.occurrence; (* keep occurrrence *)
-        } in
-        parent_path @ [new_id]
-  in
+  (* Same identities used by [Outline_diff]: occurrences are counted in source order,
+     while the lists returned by merlin are reversed. *)
   let children_with_node_ids (children : outline list) =
-    let module KeyMap = Map.Make(struct
-        type t = string * string
-        let compare = compare
-      end) in
-    let _, indexed =
-      List.fold_left (fun (counts, acc) o ->
-          let key = (o.ol_name, o.ol_kind) in
-          let count = Option.value (KeyMap.find_opt key counts) ~default:0 in
-          let id = { name = o.ol_name; kind = o.ol_kind; occurrence = count } in
-          let new_counts = KeyMap.add key (count + 1) counts in
-          (new_counts, (id, o) :: acc)
-        ) (KeyMap.empty, []) children
-    in
-    List.rev indexed
+    Outline_diff.index_by_identity (List.rev children)
+  in
+  let rec find_node (ols : outline list) = function
+    | [] -> None
+    | id :: rest ->
+        Option.bind (List.assoc_opt id (children_with_node_ids ols)) begin fun node ->
+          if rest = [] then Some node else find_node node.ol_children rest
+        end
   in
   object (self)
     inherit GObj.widget vbox#as_widget
@@ -602,27 +598,32 @@ class view ~(outline : Oe.outline) ~(source_view : Ocaml_text.view) ?packing () 
       };
       Option.iter view#misc#handler_unblock sig_cursor_changed;
 
+    (* The placeholder marks a row whose children have not been loaded yet. *)
+    method private find_placeholder row =
+      List.init (model#iter_n_children (Some row)) (fun nth -> model#iter_children ~nth (Some row))
+      |> List.find_opt (fun child -> (model#get ~row:child ~column:col_data).ol_kind = "Placeholder")
+
     method private insert_childs row path =
-      let parent_tree_path = GTree.Path.copy path in
-      GTree.Path.down path;
-      let first_child = model#get_iter path in
-      let first_child_data = model#get ~row:first_child ~column:col_data in
-      if first_child_data.ol_kind = "Placeholder" then begin
-        model#remove first_child |> ignore;
-        let parent_node = model#get ~row ~column:col_data in
-        let parent_node_path = model#get ~row ~column:col_node_path in
-        parent_node.ol_children
-        |> children_with_node_ids
-        |> List.iter (fun (id, child_node) ->
-            let child_path = parent_node_path @ [id] in
-            self#insert_node ~parent:row child_path child_node);
-        view#expand_row parent_tree_path;
-      end
+      match self#find_placeholder row with
+      | None -> ()
+      | Some placeholder ->
+          let parent_tree_path = GTree.Path.copy path in
+          model#remove placeholder |> ignore;
+          let parent_node_path = model#get ~row ~column:col_node_path in
+          (* [col_data] may be older than the outline: a node is not "changed" when
+             only its descendants are. *)
+          find_node outline#get parent_node_path
+          |> Option.iter begin fun parent_node ->
+            parent_node.ol_children
+            |> children_with_node_ids
+            |> List.iter (fun (id, child_node) ->
+                self#insert_node ~parent:row (parent_node_path @ [id]) child_node)
+          end;
+          view#expand_row parent_tree_path
 
     method private apply_diff { Outline_diff.added; removed; changed } =
       self#set_follow_cursor false;
-      changed |> List.iter begin fun (old_path, _, node2) ->
-        let new_path = make_new_path old_path node2 in
+      changed |> List.iter begin fun (old_path, new_path, node2) ->
         (*Log.println `DEBUG "CHANGED: %s -> %s (%d, %d)"
           (string_of_path old_path) (string_of_path new_path)
           node2.ol_start.line node2.ol_start.col;*)
@@ -660,8 +661,11 @@ class view ~(outline : Oe.outline) ~(source_view : Ocaml_text.view) ?packing () 
         (*Log.println `DEBUG "ADDED  : %s" (string_of_path node_path);*)
         let parent_path = match List.rev node_path with _ :: rest -> List.rev rest | [] -> [] in
         let parent_rref = if parent_path = [] then None else find_ref parent_path in
-        if parent_path = [] || Option.is_some parent_rref then
-          self#insert_node ?parent:(Option.map (fun r -> r#iter) parent_rref) ~pos node_path node
+        match parent_rref with
+        | None when parent_path = [] -> self#insert_node ~pos node_path node
+        | Some rref when self#find_placeholder rref#iter = None ->
+            self#insert_node ~parent:rref#iter ~pos node_path node
+        | _ -> () (* hidden parent: the node will be loaded on expansion *)
       end;
       Gmisclib.Idle.add ~prio:300 (fun () ->
           self#set_follow_cursor tool_follow_cursor#get_active);

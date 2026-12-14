@@ -12,7 +12,7 @@ type node_path = node_id list
 type t = {
   added: (node_path * outline * int) list;
   removed: (node_path * outline * int) list;
-  changed: (node_path * outline * outline) list; (* (path, old_node, new_node) *)
+  changed: (node_path * node_path * outline) list; (* (old_path, new_path, new_node) *)
 }
 
 let empty = { added = []; removed = []; changed = [] }
@@ -101,7 +101,7 @@ let rec diff_outlines_with_path
         | None -> acc
         | Some o1_node ->
             let node_changed =
-              if not (equal_node o1_node o2_node) then [(path, o1_node, o2_node)] else []
+              if not (equal_node o1_node o2_node) then [(path, path, o2_node)] else []
             in
             (* o1_node.ol_children and o2_node.ol_children will be reversed
                automatically at the next recursive step. *)
@@ -126,13 +126,15 @@ let detect_renames (diff : t) : t =
         let rem_parent = split_path rem_path in
 
         (* Search for a candidate in added with same parent_path and same pos*)
-        match List.find_opt (fun (add_path, _, add_pos) ->
-            let add_parent = split_path add_path in
-            add_parent = rem_parent && add_pos = rem_pos
+        (* Only leaves can be renamed in place: the children of a renamed node would
+           keep the paths built on the old name. *)
+        match List.find_opt (fun (add_path, add_node, add_pos) ->
+            split_path add_path = rem_parent && add_pos = rem_pos &&
+            rem_node.ol_children = [] && add_node.ol_children = []
           ) current_added with
         | Some (add_path, add_node, _) ->
-            (* Rename found: create the entry for 'changed' using rem_path (the one present in GTK). *)
-            let new_changed = (rem_path, rem_node, add_node) in
+            (* Rename found: the row moves from rem_path to add_path, which is free in the old outline. *)
+            let new_changed = (rem_path, add_path, add_node) in
             let updated_added = List.filter (fun (p, _, _) -> p <> add_path) current_added in
             (new_changed :: changed_acc, updated_added, current_removed)
         | None ->
