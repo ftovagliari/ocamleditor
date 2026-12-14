@@ -26,7 +26,7 @@ open Printf
 
 type icon = P of GdkPixbuf.pixbuf | S of GtkStock.id | L of string * string option | N
 
-type kind = B | BM | M | I | SB of string * string option * (Split_button.split_button -> unit)
+type kind = B | I | SB of string * string option * (Split_button.split_button -> unit)
 
 type 'a item = {
   id                         : int;
@@ -46,14 +46,28 @@ let pixbuf_empty =
   let pixbuf = GdkPixbuf.add_alpha ~transparent:(0,0,0) pixbuf in
   pixbuf
 
+let populate_menu browser split_button =
+  browser#with_current_project begin fun project ->
+    browser#with_default_target begin fun target ->
+      let label = sprintf "Build \xC2\xAB%s\xC2\xBB and dependencies" target.Target.name in
+      split_button#add_entry
+        (Split_button.Item (label, fun () -> Task_console.exec ~editor:browser#editor ~with_deps:true `COMPILE target |> ignore));
+    end;
+    project.Prj.targets
+    |> List.iter begin fun tg ->
+      split_button#add_entry
+        (Split_button.Item (tg.Target.name, fun () -> Task_console.exec ~editor:browser#editor ~with_deps:true `COMPILE tg |> ignore));
+    end;
+  end
+
 (** specs *)
 let specs ~browser =
   let editor : Editor.editor = browser#editor in [
-    30,  `BACK,       BM, L (Icon_set.toolbar_back, None), "Go Back",
+    30,  `BACK,       SB (Icon_set.toolbar_back, None, browser#create_menu_history `BACK), N, "Go Back",
     (fun _ -> browser#goto_location `PREV),
     None;
 
-    40,  `FORWARD,       B, L (Icon_set.toolbar_forward, None), "Go Forward",
+    40,  `FORWARD,       SB (Icon_set.toolbar_forward, None, browser#create_menu_history `FORWARD), N, "Go Forward",
     (fun _ -> browser#goto_location `NEXT),
     None;
 
@@ -146,27 +160,15 @@ let specs ~browser =
     (fun () -> browser#toolbar#build_current browser),
     None;
 
-    2100, `BUILD_DEP,      M, N, "Build Dep.",
-    begin fun () ->
-      browser#with_current_project begin fun project ->
-        browser#with_default_target begin fun target ->
-          ignore (Task_console.exec ~editor ~with_deps:true `COMPILE target)
-        end
-      end
-    end,
-    Some (begin fun (label, menu) ->
-        browser#with_current_project begin fun project ->
-          browser#with_default_target begin fun target ->
-            label := None;
-          end;
-          List.iter begin fun tg ->
-            let item = GMenu.menu_item ~label:tg.Target.name ~packing:menu#add () in
-            ignore (item#connect#activate ~callback:begin fun () ->
-                ignore (Task_console.exec ~editor ~with_deps:true `COMPILE tg)
-              end);
-          end project.Prj.targets;
-        end
-      end);
+    2100, `BUILD_DEP,      SB (Icon_set.layers, None, populate_menu browser), N, "Build Deps.",
+    (fun () ->
+       browser#with_current_project begin fun project ->
+         browser#with_default_target begin fun target ->
+           Task_console.exec ~editor:browser#editor ~with_deps:true `COMPILE target |> ignore;
+         end;
+       end
+    ),
+    None;
 
     2200, `RUN,            SB (Icon_set.toolbar_run, Some "forestgreen", browser#toolbar#run_menu browser), N, "Run...",
     (fun () -> browser#toolbar#run_current browser),
@@ -212,25 +214,6 @@ let create_tool ~(toolbox : GPack.box) item =
       color |> Option.iter (fun color -> tool#label#misc#modify_fg [`NORMAL, `NAME color]);
       tool#connect#clicked ~callback:(fun () -> Gmisclib.Idle.add item.tool_callback) |> ignore;
       tool#connect#popup ~callback:(fun () -> callback tool) |> ignore;
-      tool#coerce
-  | BM ->
-      let tool = Gmisclib.Button.button_menu ~relief:`NONE ~spacing:0 ~packing:toolbox#pack () in
-      Gaux.may image ~f:(fun image -> tool#set_image image#coerce);
-      tool#button#misc#set_name "menubar_button";
-      tool#button_menu#misc#set_name "menubar_button_arrow";
-      tool#button#set_focus_on_click false;
-      tool#connect#clicked ~callback:(fun () -> Gmisclib.Idle.add item.tool_callback) |> ignore;
-      Gaux.may item.tool_callback_menu ~f:(fun callback -> tool#connect#show_menu ~callback) |> ignore;
-      tool#coerce
-  | M ->
-      let tool = Gmisclib.Button.button_menu ~label:item.label ~relief:`NONE ~packing:toolbox#pack () in
-      Gaux.may image ~f:(fun image -> tool#set_image image#coerce);
-      tool#button#misc#set_name "menubar_button";
-      tool#button_menu#misc#set_name "menubar_button";
-      tool#button#set_focus_on_click false;
-      tool#set_menu_only();
-      tool#connect#clicked ~callback:(fun () -> Gmisclib.Idle.add item.tool_callback) |> ignore;
-      Gaux.may item.tool_callback_menu ~f:(fun callback -> tool#connect#show_menu ~callback) |> ignore;
       tool#coerce
   | B ->
       let button = GButton.button ~relief:`NONE ~packing:toolbox#pack () in
