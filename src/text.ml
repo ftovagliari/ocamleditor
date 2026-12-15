@@ -243,7 +243,7 @@ and view ?buffer () =
       let text = self#buffer#get_text () in
       (* Is cursor on a delimiter? *)
       let byte_offset = Gtk_util.byte_offset_of_iter self#buffer pos in
-      if Delimiters.is_delimiter text55 byte_offset then begin
+      if Delimiters.is_delimiter text55 5 then begin
         self#matching_delim_apply_tag ~text ~byte_offset
       end else begin
         try self#innermost_enclosing_delim ~text ~byte_offset

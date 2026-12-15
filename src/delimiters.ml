@@ -34,7 +34,7 @@ let rec is_delimiter text pos =
   begin
     try
       Lex.scan text begin fun ~token ~start ~stop ->
-        match token with
+        match [@warning "-4"] token with
         | BEGIN | END | LET | IN | LPAREN | RPAREN | LBRACKET
         | RBRACKET | LBRACE | TRY | WITH | RBRACE | DO | DONE
           when start <= pos && pos <= stop ->
