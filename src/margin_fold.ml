@@ -43,14 +43,14 @@ module Region = struct
   let to_string ((a, b) : t) = sprintf "(%d, %d)" a#offset b#offset
 
   (** [region |< container] checks if [region] is completely contained within [container]. *)
-  let (|<) ((a, b) : t) ((start, stop) : t) = a#in_range ~start ~stop && b#in_range ~start ~stop
+  let (|<) ((a, b) : t) ((start, stop) : t) = start#compare a <= 0 && b#compare stop <= 0
 
   (** [container <|| region] checks if [region] starts before
       [container] but overlaps with it (i.e., extends into [container]). *)
-  let (<||) ((a, b) : t) ((start, stop) : t) = a#offset < start#offset && b#in_range ~start ~stop
+  let (<||) ((a, b) : t) ((start, stop) : t) = a#compare start < 0 && start#compare b <= 0 && b#compare stop <= 0
 
   (** [container ||> region] checks if [region] starts within [container] but extends beyond it. *)
-  let (||>) ((start, stop) : t) ((a, b) : t) = a#in_range ~start ~stop && stop#offset < b#offset
+  let (||>) ((start, stop) : t) ((a, b) : t) = start#compare a <= 0 && a#compare stop < 0 && stop#compare b < 0
 
   let (!=) ((a, b) : t) ((c, d) : t) = not (a#equal c && b#equal d)
 
@@ -59,11 +59,12 @@ module Region = struct
   let (--) (minuend : t) (subtrahend : t) =
     let mstart, mstop = minuend in
     let sstart, sstop = subtrahend in
-    if subtrahend |< minuend then [ mstart, sstart; sstop, mstop ]
-    else if minuend |< subtrahend then []
-    else if subtrahend <|| minuend then [ sstop, mstop ]
-    else if minuend ||> subtrahend then [ mstart, sstart ]
-    else [ minuend ]
+    (if subtrahend |< minuend then [ mstart, sstart; sstop, mstop ]
+     else if minuend |< subtrahend then []
+     else if subtrahend <|| minuend then [ sstop, mstop ]
+     else if minuend ||> subtrahend then [ mstart, sstart ]
+     else [ minuend ])
+    |> List.filter (fun (s, e) -> s#compare e < 0)
 
   (** [filter_maximal_regions regions] filters a list of regions to keep only the
       maximal ones - those that are not contained within any other region in the list.
@@ -97,10 +98,10 @@ end
 type toggle_type = Expand | Collapse
 
 class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing () =
-  let ebox = GBin.event_box ?packing () in
+  let ebox = GBin.event_box ~show:false ?packing () in
   let markup = if is_debug then sprintf "<span size='x-small'>%d</span>%s" !counter Icon_set.expander_open
     else Icon_set.expander_open in
-  let label = Gtk_util.label_icon markup ~packing:ebox#add in
+  let label = Gtk_util.label_icon ~font_size:"medium" markup ~packing:ebox#add in
   let buffer = view#buffer in
   let id = !counter in
   let mark_folding_point_name = sprintf "fold-%d" id in
@@ -251,15 +252,13 @@ class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing 
           |> List.map (fun seg ->
               Log.println `DEBUG "    nested_collapsed: %s" (Region.to_string seg);
               seg)
-          |> Region.difference (self#body, self#foot)
+          |> Region.difference (self#body#forward_line, self#foot)
         in
         label#set_label
           (if is_debug then sprintf "<span size='x-small'>%d</span>%s" id Icon_set.expander_open
-           else sprintf "<big>%s</big>" Icon_set.expander_open);
+           else Icon_set.expander_open);
         is_expanded <- true;
-        self#show_region ?transition ~segments ~cont:begin fun () ->
-          toggled#call Expand
-        end ();
+        self#show_region ?transition ~segments ~cont:(fun () -> toggled#call Expand) ();
       end
 
     method collapse () =
@@ -269,20 +268,19 @@ class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing 
         if iter#compare self#body > 0 && iter#compare self#foot <= 0 then
           buffer#place_cursor ~where:self#folding_point;
         buffer#remove_tag tag_highlight ~start:self#head ~stop:self#foot;
-        self#hide_region ~cont:begin fun () ->
-          label#set_label
-            (if is_debug then sprintf "<span size='x-small'>%d</span>%s" id Icon_set.expander_closed
-             else sprintf "<big>%s</big>" Icon_set.expander_closed);
-          is_expanded <- false;
-          toggled#call Collapse
-        end ();
+        label#set_label
+          (if is_debug then sprintf "<span size='x-small'>%d</span>%s" id Icon_set.expander_closed
+           else Icon_set.expander_closed);
+        is_expanded <- false;
+        self#hide_region ~cont:(fun () -> toggled#call Collapse) ();
       end
 
     method private transition_lines f start stop k =
       let start_line = start#line in
       let current_line = ref stop#line in
       let step () =
-        if !current_line <= start_line then begin
+        if not is_valid then false
+        else if !current_line <= start_line then begin
           k();
           false
         end else begin
@@ -307,7 +305,8 @@ class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing 
       if !enable_transition then
         self#transition_lines hide self#body#forward_line self#foot cont
       else begin
-        hide ~start:self#body ~stop:self#foot;
+        (*hide ~start:self#body ~stop:self#foot;*)
+        hide ~start:self#body#forward_line ~stop:self#foot;
         cont()
       end;
       buffer#apply_tag tag_highlight ~start:self#head ~stop:self#head#forward_to_line_end;
@@ -327,10 +326,9 @@ class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing 
       buffer#remove_tag tag_highlight ~start:self#head ~stop:self#head#forward_to_line_end;
 
     method show (top : int) (left : int) (height : int) =
-      let y_line, _ = view#get_line_yrange self#head in
-      let y = max 0 (y_line - view#pixels_above_lines) in
-      let y_view = y - top in
-      if y_view < 0 || y_view > height || self#is_hidden then begin
+      let y_line, line_h = view#get_line_yrange self#head in
+      let y = max 0 (y_line + view#pixels_above_lines) in
+      if y + line_h < top || y > top + height || self#is_hidden then begin
         self#misc#hide()
       end else begin
         view#move_child ~child:self#coerce ~x:left ~y;
@@ -426,7 +424,8 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
                     if node.ol_kind = "Method" || node.ol_kind = "Initializer" then methods := node :: !methods
                     else self#upsert_expander node;
                   with (Invalid_linechar _) as ex ->
-                    Log.println `ERROR "%s" (Printexc.to_string ex)
+                    Log.println `ERROR "%s" (Printexc.to_string ex);
+                    raise ex
                 end None;
                 !methods |> List.iter self#upsert_expander;
                 is_refresh_pending#set false;
@@ -459,9 +458,11 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
       if ln < 0 || ln > buffer#end_iter#line then
         raise (Invalid_linechar (pos.line, buffer#end_iter#line, pos.col, -99));
       let iter_line = buffer#get_iter (`LINE ln) in
-      if pos.col >= iter_line#chars_in_line then
-        raise (Invalid_linechar (pos.line, iter_line#line + 1, pos.col, iter_line#chars_in_line));
-      buffer#get_iter (`LINECHAR (ln, pos.col))
+      let bytes = iter_line#bytes_in_line in
+      if pos.col < 0 || pos.col > bytes then
+        raise (Invalid_linechar (pos.line, iter_line#line + 1, pos.col, bytes));
+      if pos.col = bytes then iter_line#forward_to_line_end
+      else iter_line#set_line_index pos.col
 
     method private upsert_expander node =
       if node.ol_kind <> "ClassLets" then
@@ -470,7 +471,7 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
           let stop = self#get_iter_at_pos node.ol_stop in
           if stop#line > start#line then begin
             let expander =
-              match expanders |> List.find_opt (fun exp -> exp#folding_point#equal start) with
+              match expanders |> List.find_opt (fun exp -> exp#folding_point#line = start#line) with
               | None ->
                   let expander = new expander ~tag_highlight ~tag_invisible ~view () in
                   expander#place_marks ~folding_point:start ~foot:stop;
@@ -481,13 +482,16 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
                   expander#connect#refresh_needed ~callback:(fun () -> is_refresh_pending#set true) |> ignore;
                   expander
               | Some expander ->
+                  expander#place_marks ~folding_point:start ~foot:stop;
                   expander
             in
             expander#set_is_definition
               (node.ol_kind = "Value" && (Oe_config.code_folding_deep_collapse || node.ol_parent <> None)
                || node.ol_kind = "Method" || node.ol_kind = "Initializer");
           end
-        with ex -> Printf.eprintf "%s\n%s\n%d \n%!" node.ol_kind (Printexc.to_string ex) (node.ol_start.line);
+        with
+        | (Invalid_linechar _) as ex -> raise ex
+        | ex -> Printf.eprintf "%s\n%s\n%d \n%!" node.ol_kind (Printexc.to_string ex) (node.ol_start.line);
 
     method find_nested_expanders (expander : expander) =
       let all_nested =
@@ -510,10 +514,11 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
             if expander#is_collapsed && expander#is_visible then
               let start = expander#body in
               let y, height = view#get_line_yrange start in
-              let x_chars = start#line_index in
-              let x = (x_chars + 1) * char_width in
-              let y = y - y0 + 1 in
-              let height = height - 4 in (* do not overlap current line border *)
+              let r = view#get_iter_location start in
+              let x = Gdk.Rectangle.x r + char_width in
+              let x, _ = view#buffer_to_window_coords ~tag:`TEXT ~x ~y in
+              let y = y - y0 + 1 + view#pixels_above_lines in
+              let height = height - 4 - view#pixels_above_lines in (* do not overlap current line border *)
               let width = height * 8 / 5 in
               if expander#contains_mark_occurrence then begin
                 set_foreground drawable color_occurrences;
@@ -585,6 +590,7 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
       self#connect#expander_toggled ~callback:(fun _ -> is_refresh_pending#set true) |> ignore;
       outline#connect#changes ~callback:begin fun _ ->
         is_refresh_pending#set true;
+        GtkBase.Widget.queue_draw view#as_widget;
         Log.println `TRACE "CHANGES";
       end |> ignore;
       if is_debug then
@@ -622,7 +628,7 @@ let init_page (page : Editor_page.page) =
             nested := margin#find_nested_expanders expander) |> ignore;
         margin#connect#expander_toggled ~callback:begin fun _ ->
           page#margin_manager#build();
-          Gmisclib.Idle.add page#margin_manager#draw;
+          Gmisclib.Idle.add (fun () -> GtkBase.Widget.queue_draw page#view#as_widget)
         end |> ignore;
         page#misc#connect#destroy ~callback:begin fun () ->
           pages := List.filter begin fun (oid, margin) ->

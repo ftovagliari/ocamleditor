@@ -63,9 +63,9 @@ let button_menu_down = "\u{f035d}" (** 󰍝 *)
 
 let isearch_case_sensitive = "\u{eab1}" (**  *)
 
-let expander_open = "\u{f47c}" (**  *)
+let expander_open = "" (**  *)
 
-let expander_closed = "\u{f460}" (**  *)
+let expander_closed = "" (**  *)
 
 let find_references = "\u{e113}\u{2005}" (**  *)
 

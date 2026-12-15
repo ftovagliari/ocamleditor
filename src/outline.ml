@@ -598,7 +598,7 @@ class view ~(outline : Oe.outline) ~(source_view : Ocaml_text.view) ?packing () 
       };
       Option.iter view#misc#handler_unblock sig_cursor_changed;
 
-    (* The placeholder marks a row whose children have not been loaded yet. *)
+      (* The placeholder marks a row whose children have not been loaded yet. *)
     method private find_placeholder row =
       List.init (model#iter_n_children (Some row)) (fun nth -> model#iter_children ~nth (Some row))
       |> List.find_opt (fun child -> (model#get ~row:child ~column:col_data).ol_kind = "Placeholder")
