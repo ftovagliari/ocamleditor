@@ -411,28 +411,32 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
                 cleanup();
                 is_refresh_pending#set false;
               end else begin
+                let seen = ref [] in
                 outline#get |> Outline.iter_depth_first begin fun parent node ->
                   try
                     Log.println `DEBUG "%s %s %s - %s" node.ol_kind node.ol_name !!(node.ol_start) !!(node.ol_stop);
                     if node.ol_kind = "Method" || node.ol_kind = "Initializer" then methods := node :: !methods
-                    else self#upsert_expander node;
+                    else self#upsert_expander seen node;
                   with (Invalid_linechar _) as ex ->
                     Log.println `ERROR "%s" (Printexc.to_string ex);
                     raise ex
                 end None;
-                !methods |> List.iter self#upsert_expander;
+                !methods |> List.iter (self#upsert_expander seen);
                 is_refresh_pending#set false;
                 expanders |> List.iter begin fun ex ->
+                  let is_orphan = not (List.mem ex#id !seen) in
                   let new_hash = ex#calculate_hash () in
                   (*Log.println `DEBUG "EXPANDER %d: valid=%b reg=%s hash=%d %d %s"
                     ex#id ex#is_valid (Region.to_string (ex#body, ex#foot))
                     ex#hash new_hash (Region.to_string (ex#folding_point, ex#foot));*)
-                  if ex#hash <> new_hash || ex#folding_point#offset = ex#foot#offset then begin
+                  if is_orphan || ex#hash <> new_hash || ex#folding_point#offset = ex#foot#offset then begin
                     Log.println `DEBUG "IVALIDATING EXPANDER %d: %s" ex#id
                       (if ex#hash <> new_hash then "hashes differ" else "empty");
                     ex#invalidate();
-                    is_refresh_pending#set true;
-                    Gmisclib.Idle.add (fun () -> GtkBase.Widget.queue_draw view#as_widget);
+                    if not is_orphan then begin
+                      is_refresh_pending#set true;
+                      Gmisclib.Idle.add (fun () -> GtkBase.Widget.queue_draw view#as_widget);
+                    end
                   end;
                 end;
                 cleanup();
@@ -458,7 +462,7 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
       if pos.col = bytes then iter_line#forward_to_line_end
       else iter_line#set_line_index pos.col
 
-    method private upsert_expander node =
+    method private upsert_expander seen node =
       if node.ol_kind <> "ClassLets" then
         try
           let start = self#get_iter_at_pos node.ol_start in
@@ -479,11 +483,13 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
                     begin_expander_toggled#call (expander, nested)) |> ignore;
                 expander#connect#after#toggled ~callback:(fun _ -> expander_toggled#call expander) |> ignore;
                 expander#connect#refresh_needed ~callback:(fun () -> is_refresh_pending#set true) |> ignore;
+                seen := expander#id :: !seen;
             | Some expander ->
                 if expander#folding_point#equal start || stop#compare expander#foot > 0 then begin
                   expander#place_marks ~folding_point:start ~foot:stop;
                   set_is_def expander;
-                end
+                end;
+                seen := expander#id :: !seen;
           end
         with
         | (Invalid_linechar _) as ex -> raise ex
