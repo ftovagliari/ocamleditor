@@ -193,14 +193,7 @@ class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing 
         end else where
       in
       buffer#move_mark mark_foot ~where;
-      let new_hash = self#calculate_hash () in
-      if hash <> 0 && new_hash <> hash then begin
-        Gmisclib.Idle.add begin fun () ->
-          self#invalidate();
-          Log.println `DEBUG ">>>> refresh_needed ";
-          refresh_needed#call()
-        end
-      end else hash <- new_hash
+      hash <- self#calculate_hash ()
 
     (** Check if this expander is still valid (text hasn't changed invalidating it). *)
     method is_valid = is_valid
@@ -439,6 +432,7 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
                       (if ex#hash <> new_hash then "hashes differ" else "empty");
                     ex#invalidate();
                     is_refresh_pending#set true;
+                    Gmisclib.Idle.add (fun () -> GtkBase.Widget.queue_draw view#as_widget);
                   end;
                 end;
                 cleanup();
@@ -470,24 +464,26 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
           let start = self#get_iter_at_pos node.ol_start in
           let stop = self#get_iter_at_pos node.ol_stop in
           if stop#line > start#line then begin
-            let expander =
-              match expanders |> List.find_opt (fun exp -> exp#folding_point#line = start#line) with
-              | None ->
-                  let expander = new expander ~tag_highlight ~tag_invisible ~view () in
-                  expander#place_marks ~folding_point:start ~foot:stop;
-                  expanders <- expander :: expanders;
-                  expander#connect#after#begin_expand ~callback:(fun nested ->
-                      begin_expander_toggled#call (expander, nested)) |> ignore;
-                  expander#connect#after#toggled ~callback:(fun _ -> expander_toggled#call expander) |> ignore;
-                  expander#connect#refresh_needed ~callback:(fun () -> is_refresh_pending#set true) |> ignore;
-                  expander
-              | Some expander ->
-                  expander#place_marks ~folding_point:start ~foot:stop;
-                  expander
+            let set_is_def exp =
+              exp#set_is_definition
+                (node.ol_kind = "Value" && (Oe_config.code_folding_deep_collapse || node.ol_parent <> None)
+                 || node.ol_kind = "Method" || node.ol_kind = "Initializer")
             in
-            expander#set_is_definition
-              (node.ol_kind = "Value" && (Oe_config.code_folding_deep_collapse || node.ol_parent <> None)
-               || node.ol_kind = "Method" || node.ol_kind = "Initializer");
+            match expanders |> List.find_opt (fun exp -> exp#folding_point#line = start#line) with
+            | None ->
+                let expander = new expander ~tag_highlight ~tag_invisible ~view () in
+                expander#place_marks ~folding_point:start ~foot:stop;
+                set_is_def expander;
+                expanders <- expander :: expanders;
+                expander#connect#after#begin_expand ~callback:(fun nested ->
+                    begin_expander_toggled#call (expander, nested)) |> ignore;
+                expander#connect#after#toggled ~callback:(fun _ -> expander_toggled#call expander) |> ignore;
+                expander#connect#refresh_needed ~callback:(fun () -> is_refresh_pending#set true) |> ignore;
+            | Some expander ->
+                if expander#folding_point#equal start || stop#compare expander#foot > 0 then begin
+                  expander#place_marks ~folding_point:start ~foot:stop;
+                  set_is_def expander;
+                end
           end
         with
         | (Invalid_linechar _) as ex -> raise ex
