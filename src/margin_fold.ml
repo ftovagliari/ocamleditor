@@ -128,7 +128,6 @@ class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing 
 
     val begin_expand = new begin_expand()
     val toggled = new toggled()
-    val refresh_needed = new refresh_needed()
     val mutable contains_mark_occurrence = false
 
     initializer
@@ -309,9 +308,18 @@ class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing 
       let segments = segments |> List.sort (fun (a, _) (b, _) -> compare a#offset b#offset) in
       let show = buffer#remove_tag tag_invisible in
       if !enable_transition && transition then begin
-        segments
-        |> List.iter (fun (start, stop) ->
-            self#transition_lines show start stop cont)
+        match segments with
+        | [] -> cont()
+        | _ ->
+            let remaining = ref (List.length segments) in
+            let done_one () =
+              decr remaining;
+              if !remaining = 0 then cont()
+            in
+            segments
+            |> List.iter begin fun (start, stop) ->
+              self#transition_lines show start stop done_one
+            end
       end else begin
         segments |> List.iter (fun (start, stop) -> show ~start ~stop);
         cont()
@@ -335,18 +343,16 @@ class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing 
     (** Returns true if the folded region contains a marked occurrence. *)
     method contains_mark_occurrence = contains_mark_occurrence
 
-    method connect = new signals ~begin_expand ~toggled ~refresh_needed
+    method connect = new signals ~begin_expand ~toggled
   end
 
 and toggled () = object inherit [toggle_type] signal () end
 and begin_expand () = object inherit [expander list ref] signal () end
-and refresh_needed () = object inherit [unit] signal () end
-and signals ~begin_expand ~toggled ~refresh_needed =
+and signals ~begin_expand ~toggled =
   object
-    inherit ml_signals [begin_expand#disconnect; toggled#disconnect; refresh_needed#disconnect]
+    inherit ml_signals [begin_expand#disconnect; toggled#disconnect]
     method begin_expand = begin_expand#connect ~after
     method toggled = toggled#connect ~after
-    method refresh_needed = refresh_needed#connect ~after
   end
 
 (** A class representing the folding margin for an editor view. This margin manages all the
@@ -382,6 +388,7 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
     val expander_toggled = new expander_toggled()
     val changed = new changed ()
     val mutable signals = []
+    val mutable last_left = 0
 
     method scope = Local
     method kind = FOLDING
@@ -391,65 +398,73 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
 
     method is_refresh_pending = is_refresh_pending
 
-    method build ~start ~stop = ()
+    method build ~start ~stop =
+      if self#is_visible then
+        Prf.register Prf.draw_margin_fold begin fun () ->
+          let vrect = view#visible_rect in
+          let top = Gdk.Rectangle.y vrect in
+          let height = Gdk.Rectangle.height vrect in
+          if outline#is_valid (*&& not error_manager#has_errors#get*) then
+            try
+              if is_refresh_pending#get then begin
+                Log.println `DEBUG "DRAW_MARGIN: is_refresh_pending = %b, expanders = %d, outline = %d"
+                  is_refresh_pending#get (List.length expanders) (List.length outline#get);
+                let methods = ref [] in
+                let cleanup () =
+                  expanders <-
+                    expanders |> List.filter_map (fun ex -> if ex#is_valid then Some ex else None)
+                in
+                cleanup();
+                if outline#get = [] then begin
+                  List.iter (fun e -> e#invalidate()) expanders;
+                  cleanup();
+                  is_refresh_pending#set false;
+                end else begin
+                  let seen = ref [] in
+                  outline#get |> Outline.iter_depth_first begin fun parent node ->
+                    try
+                      Log.println `DEBUG "%s %s %s - %s" node.ol_kind node.ol_name !!(node.ol_start) !!(node.ol_stop);
+                      if node.ol_kind = "Method" || node.ol_kind = "Initializer" then methods := node :: !methods
+                      else self#upsert_expander seen node;
+                    with (Invalid_linechar _) as ex ->
+                      Log.println `ERROR "%s" (Printexc.to_string ex);
+                      raise ex
+                  end None;
+                  !methods |> List.iter (self#upsert_expander seen);
+                  is_refresh_pending#set false;
+                  expanders |> List.iter begin fun ex ->
+                    let is_orphan = not (List.mem ex#id !seen) in
+                    let new_hash = ex#calculate_hash () in
+                    (*Log.println `DEBUG "EXPANDER %d: valid=%b reg=%s hash=%d %d %s"
+                      ex#id ex#is_valid (Region.to_string (ex#body, ex#foot))
+                      ex#hash new_hash (Region.to_string (ex#folding_point, ex#foot));*)
+                    if is_orphan || ex#hash <> new_hash || ex#folding_point#offset = ex#foot#offset then begin
+                      Log.println `DEBUG "IVALIDATING EXPANDER %d: %s" ex#id
+                        (if ex#hash <> new_hash then "hashes differ" else "empty");
+                      ex#invalidate();
+                      if not is_orphan then begin
+                        is_refresh_pending#set true;
+                        Gmisclib.Idle.add (fun () -> self#build ~start:buffer#start_iter ~stop:buffer#end_iter; GtkBase.Widget.queue_draw view#as_widget);
+                      end
+                    end;
+                  end;
+                  cleanup();
+                end
+              end
+            with Invalid_linechar (ln, el, cn, cl) ->
+              Log.println `WARN "===>> Invalid_linechar (%d/%d, %d/%d) <<===" ln el cn cl ;
+              is_refresh_pending#set true
+          else
+            Log.println `TRACE "Outline is not valid. Skipping draw folds.";
+          expanders |> List.iter (fun ex ->
+              if ex#is_hidden then ex#misc#hide() else ex#show top last_left height);
+        end ()
 
     method draw_margin ~view ~drawable ~top ~left ~height ~start ~stop =
-      Prf.register Prf.draw_margin_fold begin fun () ->
-        if outline#is_valid (*&& not error_manager#has_errors#get*) then
-          try
-            if is_refresh_pending#get then begin
-              Log.println `DEBUG "DRAW_MARGIN: is_refresh_pending = %b, expanders = %d, outline = %d"
-                is_refresh_pending#get (List.length expanders) (List.length outline#get);
-              let methods = ref [] in
-              let cleanup () =
-                expanders <-
-                  expanders |> List.filter_map (fun ex -> if ex#is_valid then Some ex else None)
-              in
-              cleanup();
-              if outline#get = [] then begin
-                List.iter (fun e -> e#invalidate()) expanders;
-                cleanup();
-                is_refresh_pending#set false;
-              end else begin
-                let seen = ref [] in
-                outline#get |> Outline.iter_depth_first begin fun parent node ->
-                  try
-                    Log.println `DEBUG "%s %s %s - %s" node.ol_kind node.ol_name !!(node.ol_start) !!(node.ol_stop);
-                    if node.ol_kind = "Method" || node.ol_kind = "Initializer" then methods := node :: !methods
-                    else self#upsert_expander seen node;
-                  with (Invalid_linechar _) as ex ->
-                    Log.println `ERROR "%s" (Printexc.to_string ex);
-                    raise ex
-                end None;
-                !methods |> List.iter (self#upsert_expander seen);
-                is_refresh_pending#set false;
-                expanders |> List.iter begin fun ex ->
-                  let is_orphan = not (List.mem ex#id !seen) in
-                  let new_hash = ex#calculate_hash () in
-                  (*Log.println `DEBUG "EXPANDER %d: valid=%b reg=%s hash=%d %d %s"
-                    ex#id ex#is_valid (Region.to_string (ex#body, ex#foot))
-                    ex#hash new_hash (Region.to_string (ex#folding_point, ex#foot));*)
-                  if is_orphan || ex#hash <> new_hash || ex#folding_point#offset = ex#foot#offset then begin
-                    Log.println `DEBUG "IVALIDATING EXPANDER %d: %s" ex#id
-                      (if ex#hash <> new_hash then "hashes differ" else "empty");
-                    ex#invalidate();
-                    if not is_orphan then begin
-                      is_refresh_pending#set true;
-                      Gmisclib.Idle.add (fun () -> GtkBase.Widget.queue_draw view#as_widget);
-                    end
-                  end;
-                end;
-                cleanup();
-              end
-            end
-          with Invalid_linechar (ln, el, cn, cl) ->
-            Log.println `WARN "===>> Invalid_linechar (%d/%d, %d/%d) <<===" ln el cn cl ;
-            is_refresh_pending#set true
-        else
-          Log.println `TRACE "Outline is not valid. Skipping draw folds.";
-        expanders |> List.iter (fun ex ->
-            if ex#is_hidden then ex#misc#hide() else ex#show top left height);
-      end ()
+      if left <> last_left then begin
+        last_left <- left;
+        Gmisclib.Idle.add (fun () -> self#build ~start:buffer#start_iter ~stop:buffer#end_iter);
+      end
 
     method private get_iter_at_pos (pos : Merlin_j.pos) =
       let ln = pos.line - 1 in
@@ -482,7 +497,6 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
                 expander#connect#after#begin_expand ~callback:(fun nested ->
                     begin_expander_toggled#call (expander, nested)) |> ignore;
                 expander#connect#after#toggled ~callback:(fun _ -> expander_toggled#call expander) |> ignore;
-                expander#connect#refresh_needed ~callback:(fun () -> is_refresh_pending#set true) |> ignore;
                 seen := expander#id :: !seen;
             | Some expander ->
                 if expander#folding_point#equal start || stop#compare expander#foot > 0 then begin
@@ -587,13 +601,19 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
 
     initializer
       self#set_is_visible Preferences.preferences#get.Settings_j.editor_code_folding_enabled;
-      Preferences.preferences#connect#changed ~callback:(fun pref ->
-          self#configure pref.Settings_j.editor_code_folding_enabled) |> ignore;
+      let sig_pref =
+        Preferences.preferences#connect#changed ~callback:(fun pref ->
+            self#configure pref.Settings_j.editor_code_folding_enabled)
+      in
+      view#misc#connect#destroy ~callback:(fun () -> Preferences.preferences#connect#disconnect sig_pref) |> ignore;
       self#connect#expander_toggled ~callback:(fun _ -> is_refresh_pending#set true) |> ignore;
       outline#connect#changes ~callback:begin fun _ ->
-        is_refresh_pending#set true;
-        GtkBase.Widget.queue_draw view#as_widget;
-        Log.println `TRACE "CHANGES";
+        if self#is_visible then begin
+          is_refresh_pending#set true;
+          self#build ~start:buffer#start_iter ~stop:buffer#end_iter;
+          GtkBase.Widget.queue_draw view#as_widget;
+          Log.println `TRACE "CHANGES";
+        end
       end |> ignore;
       if is_debug then
         is_refresh_pending#connect#changed ~callback:begin fun value ->
@@ -665,11 +685,9 @@ let init_page (page : Editor_page.page) =
               old_is_visible := margin#is_visible;
               margin#disable()
           | `End when !old_is_visible ->
-              Gmisclib.Idle.add ~prio:300 begin fun () ->
-                margin#enable();
-                page#margin_manager#build();
-                GtkBase.Widget.queue_draw page#view#as_widget;
-              end
+              margin#enable();
+              page#margin_manager#build();
+              GtkBase.Widget.queue_draw page#view#as_widget;
           | _ -> ()
         end |> ignore;
     | _ -> ()
@@ -685,7 +703,7 @@ let iter_page_expanders (page : Editor_page.page) callback =
       margin#iter_expanders callback;
       Gmisclib.Idle.add ~prio:200 begin fun () ->
         margin#is_refresh_pending#set true;
-        GtkBase.Widget.queue_draw page#view#as_widget;
+        page#margin_manager#build(); GtkBase.Widget.queue_draw page#view#as_widget;
         enable_transition := old
       end
   | _ -> ()

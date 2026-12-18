@@ -321,7 +321,7 @@ class page ?file ~project ~offset ~editor () =
             self#margin_manager#build();
             Gmisclib.Idle.add ~prio:300 self#margin_manager#draw;
             load#call `End;
-            if !redraw then (GtkBase.Widget.queue_draw text_view#as_widget);
+            (*if !redraw then*) (GtkBase.Widget.queue_draw text_view#as_widget);
             true
           with Glib.Convert.Error (_, message) -> begin
               let message =

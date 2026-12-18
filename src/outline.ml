@@ -35,9 +35,10 @@ let get_iter_at_line (buffer : GText.buffer) pos =
 
 let get_iter_at_linechar (buffer : GText.buffer) pos =
   let it = get_iter_at_line buffer pos in
-  if pos.col >= it#chars_in_line then raise (Invalid_linechar pos);
-  it#set_line_offset pos.col
-
+  let bytes = it#bytes_in_line in
+  if pos.col < 0 || pos.col > bytes then raise (Invalid_linechar pos);
+  if pos.col = bytes then it#forward_to_line_end
+  else it#set_line_index pos.col
 
 class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
   let merlin (text : string) func = func ~filename:buffer#filename ~buffer:text in
@@ -48,12 +49,13 @@ class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
     val mutable requested = 0 (* number of the last update started *)
     val mutable committed = 0 (* number of the last update applied *)
     val mutable reset_pending = false
+    val mutable last_commit_time = 0.0
     val reset = new reset()
     val changes = new changes()
 
     method get = outline
 
-    method is_valid = timer_id = None || buffer#last_edit_time < last_refresh_time
+    method is_valid = committed = requested && buffer#last_edit_time < last_commit_time
 
     method private add_other_class_items =
       let merlin_pos_of_offset a start =
@@ -156,7 +158,8 @@ class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
 
     method private update ?(force=false) () =
       (*Log.println `DEBUG "UPDATE is_valid=%b force=%b" self#is_valid force;*)
-      if not self#is_valid || force then begin
+      if buffer#last_edit_time >= last_refresh_time || force then begin
+        let snapshot_time = Unix.gettimeofday () in
         let source_code = buffer#get_text () in
         last_refresh_time <- Unix.gettimeofday();
         requested <- requested + 1;
@@ -193,6 +196,7 @@ class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
             GtkThread.async begin fun () ->
               if request > committed then begin
                 committed <- request;
+                last_commit_time <- snapshot_time;
                 self#commit ~comments ol
               end
             end ()
