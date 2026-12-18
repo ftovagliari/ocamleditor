@@ -38,6 +38,7 @@ class manager ?(overview_ruler_mode=Separated) (view : GText.view) =
   object (self)
     val mutable gutter_margins : margin list = []
     val mutable overview_margins : margin list = []
+    val mutable build_pending = false
 
     initializer
       overview_widget#event#add [`BUTTON_PRESS];
@@ -48,7 +49,7 @@ class manager ?(overview_ruler_mode=Separated) (view : GText.view) =
         self#draw ();
         false
       end |> ignore;
-      view#vadjustment#connect#value_changed ~callback:self#build |> ignore;
+      view#vadjustment#connect#value_changed ~callback:self#schedule_build |> ignore;
       self#set_pref Preferences.preferences#get;
       Preferences.preferences#connect#changed ~callback:self#set_pref |> ignore;
 
@@ -108,6 +109,16 @@ class manager ?(overview_ruler_mode=Separated) (view : GText.view) =
       let stop, _ = view#get_line_at_y (top + height) in
       List.iter (fun m -> m#build ~start ~stop) gutter_margins;
       List.iter (fun m -> m#build ~start ~stop) overview_margins
+
+    method private schedule_build () =
+      if not build_pending then begin
+        build_pending <- true;
+        Gmisclib.Idle.add begin fun () ->
+          build_pending <- false;
+          self#build ();
+          GtkBase.Widget.queue_draw view#as_widget
+        end
+      end
 
     method draw () =
       Prf.register Prf.draw_margins begin fun () ->

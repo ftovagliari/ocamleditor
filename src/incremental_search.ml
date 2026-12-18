@@ -174,14 +174,14 @@ class incremental () =
       let buffer = view#buffer in
       try
         let ins = if status#backward then start#backward_char else start in
-        let pos = ins#offset in
+        let pos = Gtk_util.byte_offset_of_iter buffer ins in
         let text = buffer#get_text () in
         let pat = if status#case_sensitive then Str.regexp text_to_find
           else Str.regexp_case_fold text_to_find in
-        let pos = if status#backward then Str.search_backward pat text pos
+        let match_start = if status#backward then Str.search_backward pat text pos
           else Str.search_forward pat text pos in
-        let start = buffer#get_iter_at_char pos in
-        let stop = buffer#get_iter_at_char (Str.match_end()) in
+        let start = buffer#get_iter_at_char (Gtk_util.offset_of_byte_offset text match_start) in
+        let stop = buffer#get_iter_at_char (Gtk_util.offset_of_byte_offset text (Str.match_end())) in
         (*view#scroll_aligned start;*)
         view#scroll_to_iter ~within_margin:0.1 start |> ignore;
 
