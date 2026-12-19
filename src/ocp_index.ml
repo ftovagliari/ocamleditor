@@ -12,6 +12,12 @@ let program = "ocp-index"
 
 type context = string * int option * int option
 
+type location = {
+  filename : string;
+  line : int;
+  column : int;
+}
+
 let execute_async command ?(format="") ?(context:context option) ~full_open ident =
   let context =
     context |> !! "" (fun (fn, line, col) ->
@@ -42,8 +48,20 @@ let fullname_async ~context ident =
     first_line
   end
 
-let locate_async ident =
-  execute_async "print" ~format:"%l" ~full_open:[] ident
+let parse_location location =
+  let re = Str.regexp "\\(.*\\):\\([0-9]+\\):\\([0-9]+\\)$" in
+  if Str.string_match re location 0 then begin
+    try
+      let filename = Str.matched_group 1 location in
+      let line = int_of_string (Str.matched_group 2 location) in
+      let column = int_of_string (Str.matched_group 3 location) in
+      if filename <> "" && line > 0 then Some {filename; line = line - 1; column}
+      else None
+    with Failure _ -> None
+  end else None
+
+let locate_async ?context ident =
+  execute_async "print" ~format:"%l" ?context ~full_open:[] ident
   |> Async.map ~name:__FUNCTION__ begin fun ((ic, _, _) as channels) ->
     let pid = Unix.process_full_pid channels in
     let first_line =
@@ -54,5 +72,5 @@ let locate_async ident =
         None
     in
     (try Unix.waitpid [] pid |> ignore with Unix.Unix_error(Unix.ECHILD, _, _) -> ());
-    first_line
+    Option.bind first_line parse_location
   end

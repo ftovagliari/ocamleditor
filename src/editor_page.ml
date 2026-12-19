@@ -189,6 +189,9 @@ class page ?file ~project ~offset ~editor () =
     method ocaml_view = ocaml_view
     method buffer = buffer
     method project = project
+    method goto_location ~(from : GText.iter) filename line column =
+      editor#location_history_add ~page:self ~iter:from ~kind:(`BROWSE : Location_history.kind) ();
+      editor#goto_location filename line column
     method status_pos_sel = editorbar#pos_sel, editorbar#pos_sel_chars
     method undo () = if not (buffer#undo#undo()) then (text_view#scroll_aligned (buffer#get_iter `INSERT))
     method redo () = if not (buffer#undo#redo()) then (text_view#scroll_aligned (buffer#get_iter `INSERT))

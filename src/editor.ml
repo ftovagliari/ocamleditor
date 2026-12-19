@@ -317,9 +317,10 @@ class editor () =
           page#view#options#set_mark_occurrences old;
           self#goto_view (page#view :> Text.view);
           switch_page#call page;
-          let iter = buffer#get_iter `INSERT in
-          self#location_history_add ~page ~iter ~kind:(`BROWSE : Location_history.kind) ();
-          Gmisclib.Idle.add page#view#misc#grab_focus
+          Gmisclib.Idle.add (fun () ->
+              let iter = buffer#get_iter `INSERT in
+              self#location_history_add ~page ~iter ~kind:(`BROWSE : Location_history.kind) ();
+              page#view#misc#grab_focus())
       | _ ->
           ignore (self#open_file ~active:false ~offset:0 filename);
           self#goto_location filename line col

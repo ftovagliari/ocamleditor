@@ -26,6 +26,7 @@ class type page = object
   method file : Editor_file.file option
   method ocaml_view : Ocaml_text.view
   method project : Prj.t
+  method goto_location : from:GText.iter -> string -> int -> int -> unit
 end
 
 type t = {
@@ -49,7 +50,18 @@ type hover = {
   mutable is_pointer_over : bool;
   mutable is_pinned : bool;
   mutable has_scroll : bool;
+  mutable iter : GText.iter option;
+  mutable page : page option;
   mutable effect_timer : Glib.Timeout.id option;
+}
+
+let type_link_prefix = "ocamleditor-type:"
+
+let type_link_signal : ([> Gtk.label], string -> bool) GtkSignal.t = {
+  GtkSignal.name = "activate-link";
+  classe = `label;
+  marshaller =
+    GtkSignal.marshal1_ret ~ret:Gobject.Data.boolean Gobject.Data.string "GtkLabel::activate-link"
 }
 
 let merlin (qi : t) func cont =
@@ -241,8 +253,56 @@ let setup_hover () =
     {
       window; fullname_label; typexpr_label; vars_label; doc_label;
       range = None; last_pos = (0, 0); effect_timer = None;
-      is_pointer_over = false; is_pinned = false; has_scroll = false }
+      is_pointer_over = false; is_pinned = false; has_scroll = false;
+      iter = None; page = None;
+    }
   in
+  let iter_at_pointer (view : GText.view) =
+    let win =
+      match view#get_window `WIDGET with
+      | Some w -> w
+      | None -> assert false
+    in
+    let px, py = Gdk.Window.get_pointer_location win in
+    let bx, by = view#window_to_buffer_coords ~tag:`WIDGET ~x:px ~y:py in
+    view#get_iter_at_location ~x:bx ~y:by
+  in
+  let activate_type_link label uri =
+    if String.starts_with ~prefix:type_link_prefix uri then begin
+      let ident =
+        String.sub uri (String.length type_link_prefix)
+          (String.length uri - String.length type_link_prefix)
+      in
+      begin match hov.page, hov.iter with
+      | Some page, Some iter ->
+          let@ file = page#file in
+          let text = page#ocaml_view#buffer#get_text () in
+          Definition.locate_async ~filename:file#filename ~text ~iter ~prefix:ident ()
+          |> Async.start_with_continuation ~name:__FUNCTION__ begin function
+          | Merlin.Ok (Some range) ->
+              begin
+                match range.file with
+                | Some file ->
+                    GtkThread.async (fun () ->
+                        page#goto_location ~from:iter file range.start.line range.start.col) ();
+                | _ -> Printf.printf "***\n%!" ;
+              end;
+          | Merlin.Ok None -> Printf.printf "Merlin.Ok None\n%!" ;
+          | Merlin.Failure err -> Printf.eprintf "FAILURE %s\n%!" err;
+          | Merlin.Error err -> Printf.eprintf "ERR %s\n%!" err;
+          end;
+      | _ -> ()
+      end;
+      true
+    end else false
+  in
+  let connect_type_link label =
+    GtkSignal.connect ~sgn:type_link_signal ~callback:(activate_type_link label)
+      (GtkMiscProps.Label.cast label#as_widget)
+    |> ignore
+  in
+  connect_type_link typexpr_label;
+  connect_type_link vars_label;
   window#event#connect#enter_notify ~callback:begin fun _ ->
     hov.is_pointer_over <- true;
     (*Log.println `DEBUG "ENTER %d\n%!" wininfo.index;*)
@@ -257,7 +317,7 @@ let setup_hover () =
   end |> ignore;
   window#event#connect#button_press ~callback:begin fun _ ->
     pin();
-    true
+    false
   end |> ignore;
   window#misc#connect#after#show ~callback:begin fun () ->
     let width = window#misc#allocated_width in
@@ -388,7 +448,12 @@ let get_type_info qi (entry : type_enclosing_value) (entry2 : type_enclosing_val
           end;
       | _ -> entry.Merlin_t.te_tail, (entry.Merlin_t.te_type, [])
     in
-    let info = varmap |> List.map (fun (n, v) -> sprintf "  %s is %s" (Markup.type_info n) (Markup.type_info v)) in
+    let type_link name = Some (type_link_prefix ^ name) in
+    let info =
+      varmap
+      |> List.map (fun (n, v) ->
+          sprintf "  %s is %s" (Markup.type_info n) (Markup.type_info ~link:type_link v))
+    in
     tail, (type_expr,
            if info <> [] then "In this context\n" ^ (info |> String.concat "\n") else "")
   in
@@ -400,7 +465,7 @@ let get_type_info qi (entry : type_enclosing_value) (entry2 : type_enclosing_val
   in
   let start = get_iter_at_linechar qi.view#buffer entry.te_start in
   let stop = get_iter_at_linechar qi.view#buffer entry.te_stop in
-  start, stop, tail_info, Markup.type_info type_expr, type_params
+  start, stop, tail_info, Markup.type_info ~link:(fun name -> Some (type_link_prefix ^ name)) type_expr, type_params
 
 let merlin_type qi position k =
   (*let l, c = position in Log.println `DEBUG "%s %d,%d" __FUNCTION__ l c;*)
@@ -438,6 +503,8 @@ let ocp_index_fullname qi start stop k =
 let collect_info qi (iter : GText.iter) ~continue_with =
   if qi.view#has_focus then begin
     !hover |> Option.iter begin fun hover ->
+      hover.page <- Some qi.page;
+      hover.iter <- Some iter;
       let position = iter#line + 1, iter#line_index in
       let count = ref 3 in
       let cont start stop =

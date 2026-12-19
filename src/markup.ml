@@ -40,9 +40,9 @@ let icon_of_kind kind =
   | "ClassLets" -> sprintf "<span color='%s'></span> <i>let bindings</i>" color
   | x -> sprintf "<span color='%s'>%s</span>" color x
 
-let type_info ?(color=Oe_config.colored_types) text =
-  if color then
-    Lexical_markup.parse ~use_bold:false Preferences.preferences#get ?highlights:None text
+let type_info ?(color=Oe_config.colored_types) ?link text =
+  if color || link <> None then
+    Lexical_markup.parse ~use_bold:false ~use_color:color ?link Preferences.preferences#get ?highlights:None text
     |> Print_type.replace_simbols_in_markup
   else Print_type.markup2 text
 

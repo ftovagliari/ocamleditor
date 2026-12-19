@@ -187,21 +187,78 @@ let write_json_file filename json_str =
 module Index = struct
   let inotify = Inotify.create ()
 
-  let update_ocaml_index (proj : Prj.t) =
+  let mx_index = Mutex.create ()
+  let pending_index_updates = ref []
+  let index_worker_running = ref false
+
+  let run_ocaml_index_update (proj : Prj.t) =
+    let proj_sub_dirs =
+      get_search_path_local proj
+      |> List.map (Utils.filename_relative (Path.src proj))
+      |> List.filter_map Fun.id
+      |> List.filter ((<>)"")
+      |> List.map (sprintf "%s/*.cmt")
+      |> String.concat " "
+    in
+    let update_index = sprintf "ocaml-index *.cmt %s" proj_sub_dirs in
+    (*Utils.crono ~label:update_index*) Sys.command update_index |> ignore
+
+  let rec start_index_worker () =
     Async.create ~name:"update_ocaml_index" begin fun () ->
-      let proj_sub_dirs =
-        get_search_path_local proj
-        |> List.map (Utils.filename_relative (Path.src proj))
-        |> List.filter_map Fun.id
-        |> List.filter ((<>)"")
-        |> List.map (sprintf "%s/*.cmt")
-        |> String.concat " "
+      let rec run_pending () =
+        let proj =
+          Mutex.protect mx_index begin fun () ->
+            match !pending_index_updates with
+            | [] ->
+                index_worker_running := false;
+                None
+            | proj :: rest ->
+                pending_index_updates := rest;
+                Some proj
+          end
+        in
+        match proj with
+        | None -> ()
+        | Some proj ->
+            run_ocaml_index_update proj;
+            run_pending ()
       in
-      let update_index = sprintf "ocaml-index *.cmt %s" proj_sub_dirs in
-      (*Utils.crono ~label:update_index*) Sys.command update_index |> ignore;
+      try run_pending () with ex ->
+        let restart =
+          Mutex.protect mx_index begin fun () ->
+            index_worker_running := false;
+            match !pending_index_updates with
+            | [] -> false
+            | _ ->
+                index_worker_running := true;
+                true
+          end
+        in
+        if restart then start_index_worker ();
+        raise ex
     end |> Async.start
 
+  let update_ocaml_index (proj : Prj.t) =
+    let start_worker =
+      Mutex.protect mx_index begin fun () ->
+        if not (List.exists (fun queued -> queued == proj) !pending_index_updates) then
+          pending_index_updates := !pending_index_updates @ [proj];
+        if !index_worker_running then false
+        else begin
+          index_worker_running := true;
+          true
+        end
+      end
+    in
+    if start_worker then start_index_worker ()
+
   let mx_watcher = Mutex.create()
+  let active_watchers = ref []
+
+  let watcher_is_active proj token =
+    Mutex.protect mx_watcher (fun () ->
+        List.exists (fun (watched_proj, watched_token) ->
+            watched_proj == proj && watched_token == token) !active_watchers)
 
   let start_watcher proj =
     Mutex.protect mx_watcher begin fun () ->
@@ -209,7 +266,9 @@ module Index = struct
       | None ->
           let watch = Inotify.add_watch inotify (Path.src proj) [ Inotify.S_Move ] in
           proj.file_watcher <- Some watch;
-          let watch = Inotify.int_of_watch watch in
+          let watch_id = Inotify.int_of_watch watch in
+          let token = ref () in
+          active_watchers := (proj, token) :: !active_watchers;
           Thread.create begin fun () ->
             let thid = Thread.id (Thread.self ()) in
             try
@@ -217,21 +276,15 @@ module Index = struct
               while true do
                 Thread.delay 0.1;
                 let events = Inotify.read inotify in
-                begin
-                  match proj.file_watcher with
-                  | Some w when Inotify.int_of_watch w = watch -> ()
-                  | _ -> raise Exit
-                end;
-                Async.create ~name:"need_update_index" begin fun () ->
-                  let need_update_index =
-                    events
-                    |> List.exists begin fun (_, _, _, name) ->
-                      let name = Option.value name ~default:"" in
-                      Filename.check_suffix name ".cmt"
-                    end
-                  in
-                  if need_update_index then update_ocaml_index proj;
-                end |> Async.start;
+                if not (watcher_is_active proj token) then raise Exit;
+                let need_update_index =
+                  events
+                  |> List.exists begin fun (event_watch, _, _, name) ->
+                    Inotify.int_of_watch event_watch = watch_id &&
+                    (Option.value name ~default:"" |> Filename.check_suffix ".cmt")
+                  end
+                in
+                if need_update_index then update_ocaml_index proj;
               done;
               Printf.printf "Project %s STOPPED file watcher loop %d.\n%!" proj.Prj.name thid;
             with
@@ -248,6 +301,8 @@ module Index = struct
     Mutex.protect mx_watcher begin fun () ->
       proj.Prj.file_watcher |> Option.iter (Inotify.rm_watch inotify);
       proj.Prj.file_watcher <- None;
+      active_watchers :=
+        List.filter (fun (watched_proj, _) -> watched_proj != proj) !active_watchers;
     end
 end
 

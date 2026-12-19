@@ -406,7 +406,8 @@
       "build_task": "<COMPILE>",
       "env": [
         [ true, "OCAMLEDITORPARAM=debug=2" ],
-        [ false, "G_DEBUG=fatal-warnings" ]
+        [ false, "G_DEBUG=fatal-warnings" ],
+        [ false, "GTK_DEBUG=interactive" ]
       ]
     }
   ],

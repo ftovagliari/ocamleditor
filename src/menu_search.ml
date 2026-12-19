@@ -89,7 +89,7 @@ let set_has_definition_with page set_sensitive =
   Definition.locate_async
     ~filename:page#get_filename
     ~text:(page#buffer#get_text ?start:None ?stop:None ?slice:None ?visible:None ())
-    ~iter:(page#buffer#get_iter `INSERT)
+    ~iter:(page#buffer#get_iter `INSERT) ()
   |> Async.start_with_continuation begin function
   | Merlin.Ok def -> Gmisclib.Idle.add ~prio:100 (fun () -> set_sensitive (def <> None))
   | Merlin.Failure _ -> ()

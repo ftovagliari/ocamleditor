@@ -1,9 +1,9 @@
 (** Non-blocking version: the result is computed by a background task (see [Async]). *)
-let locate_async ~filename ~text ~(iter : GText.iter) =
+let locate_async ~filename ~text ~(iter : GText.iter) ?prefix () =
   Merlin.locate ~position:(iter#line + 1, iter#line_offset)
     ~filename
     ~buffer:text
-    ~look_for:`Implementation ()
+    ~look_for:`Implementation ?prefix ()
   |> Async.map ~name:"locate" begin function
   | Merlin.Ok result ->
       begin
@@ -30,7 +30,7 @@ let locate_async ~filename ~text ~(iter : GText.iter) =
 
 (** Blocks until Merlin answers: do not use it to refresh the UI. *)
 let locate ~filename ~text ~(iter : GText.iter) =
-  locate_async ~filename ~text ~iter |> Async.run_synchronously
+  locate_async ~filename ~text ~iter () |> Async.run_synchronously
 
 let references ~filename ~text ~(iter : GText.iter) =
   let line = iter#line + 1 in
