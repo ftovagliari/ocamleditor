@@ -50,7 +50,7 @@ type t = {
   mutable source_paths       : string list;
   mutable can_compile_native : bool;
   mutable build_script       : Build_script.t;
-  mutable file_watcher       : Inotify.watch option;
+  mutable file_watcher       : Watcher.t option;
 }
 
 let default_extension = ".project.json"
