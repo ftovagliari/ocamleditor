@@ -196,7 +196,7 @@ module Index = struct
         |> String.concat " "
       in
       let update_index = sprintf "ocaml-index *.cmt %s" proj_sub_dirs in
-      Utils.crono ~label:update_index Sys.command update_index |> ignore
+      (*Utils.crono ~label:update_index *)Sys.command update_index |> ignore
     in
     let need_update_index =
       events |> List.exists (function
@@ -206,10 +206,16 @@ module Index = struct
     if need_update_index then invoke_ocaml_index ()
 
   let start_watcher (proj : Prj.t) =
-    proj.file_watcher <- Some (
-        Watcher.add ~path:(Path.src proj) ~name:proj.name ~callback:(update_ocaml_index proj) ())
+    match proj.file_watcher with
+    | Some _ -> ()
+    | _ ->
+        proj.file_watcher <- Some (
+            Watcher.add ~path:(Path.src proj) ~name:proj.name ~callback:(update_ocaml_index proj) ())
 
-  let stop_watcher proj = proj.file_watcher |> Option.iter Watcher.remove
+  let stop_watcher proj = proj.file_watcher |> Option.iter begin fun w ->
+      Watcher.remove w;
+      proj.file_watcher <- None
+    end
 end
 
 let save_dot_merlin proj =
