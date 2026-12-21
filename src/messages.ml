@@ -300,7 +300,7 @@ and messages ~(paned : GPack.paned) () =
       page#set_button tab_label#button;
       self#remove_empty_page();
 
-    method set_visible x =
+    method! set_visible x =
       if x <> visible then begin
         begin
           match detached_window with

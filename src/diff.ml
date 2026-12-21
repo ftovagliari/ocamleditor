@@ -61,7 +61,7 @@ let try_diff ?(force=false) page =
         Option.iter begin fun (ml, mg) ->
           ml#sync_diff_time();
           mg#sync_diff_time();
-          page#margin_manager#build();
+          page#margin_manager#build ?call:(Some __FUNCTION__) ();
           if force then GtkBase.Widget.queue_draw page#as_widget
         end margins;
       with Gpointer.Null as ex -> ()
@@ -87,7 +87,7 @@ let init_page page =
       end |> ignore;
       initialized := (page#get_oid, (margin_local, margin_global)) :: !initialized;
       (*try_diff ~force:true page;*)
-      Gmisclib.Idle.add page#margin_manager#build;
+      Gmisclib.Idle.add (fun () -> page#margin_manager#build ?call:(Some __FUNCTION__) ());
   | _ -> ()
 
 let init_editor editor =

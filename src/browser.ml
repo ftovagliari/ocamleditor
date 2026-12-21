@@ -201,16 +201,15 @@ class browser window =
       editor#set_project proj;
       Sys.chdir (proj.local.root // Prj.default_dir_src);
       Gmisclib.Idle.add ~prio:300 self#set_title;
-      (File_history.add project_history) filename;
+      File_history.add project_history filename;
       Names.Cache.load ~project:proj;
       Autosave.recover ();
-      Gmisclib.Idle.add ~prio:300(*crono ~label:"dialog_project_properties" (fun () -> *)(self#dialog_project_properties ~show:false);
+      Gmisclib.Idle.add ~prio:300 (self#dialog_project_properties ~show:false);
       begin
         try Templ.load_custom (`project proj)
         with Templ.Error (msg, details) ->
           (Dialog.message ~title:"Warning" ~message:(sprintf "%s\n\n\"%s\"" msg details) `WARNING);
       end;
-      (*Project.load_rc_icons proj;*)
       project_opened#call ();
       (* Load files *)
       let is_active_set = ref false in
@@ -480,11 +479,6 @@ class browser window =
             else
               window#set_decorated second.mva_decorated;
             maximized_view_action <- `SECOND;
-            editor#with_current_page (fun p ->
-                Gmisclib.Timeout.add "maximize" ~ms:300 ~callback:(fun () ->
-                    p#margin_manager#build();
-                    GtkBase.Widget.queue_draw p#view#as_widget;
-                    false) |> ignore);
         | `SECOND when maximized_view_action = `SECOND ->
             reset_default();
             self#set_maximized_view `NONE;
@@ -956,7 +950,7 @@ class browser window =
       let update_view_vmessages_items visible =
         toolbar#tool_messages_handler_block ();
         toolbar#tool_messages_set_active visible;
-        toolbar#tool_messages_handler_unblock ()
+        toolbar#tool_messages_handler_unblock ();
       in
       (Messages.vmessages ())#connect#visible_changed ~callback:update_view_vmessages_items |> ignore;
       let update_view_hmessages_items visible =

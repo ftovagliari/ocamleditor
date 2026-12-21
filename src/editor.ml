@@ -893,9 +893,6 @@ class editor () =
           page#view#draw_current_line_background (page#buffer#get_iter `INSERT);
           Gmisclib.Idle.add page#view#misc#grab_focus;
           if not history_switch_page_locked then (switch_page#call page);
-          Gmisclib.Idle.add ~prio:300 (fun () ->
-              page#margin_manager#build();
-              GtkBase.Widget.queue_draw page#view#as_widget)
         end;
       end |> ignore;
       (* Record last active page *)

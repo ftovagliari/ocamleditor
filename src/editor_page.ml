@@ -313,7 +313,6 @@ class page ?file ~project ~offset ~editor () =
             self#view#matching_delim ();
             Gmisclib.Idle.add ~prio:300 (fun () -> self#compile_buffer ?join:None ());
             (* Bookmarks: offsets to marks *)
-            let redraw = ref false in
             Prj.(project.local.bookmarks) |> List.iter begin fun prj_bm ->
               if prj_bm.Oe.bm_filename = file#filename then
                 let mark = Bookmark.offset_to_mark (self#buffer :> GText.buffer) prj_bm in
@@ -321,7 +320,7 @@ class page ?file ~project ~offset ~editor () =
                 let marker = margin_markers#add ~kind:(`Bookmark prj_bm.Oe.bm_num) ~mark ~icon ~color:"#4da1ff" in
                 prj_bm.Oe.bm_marker <- Some marker;
             end;
-            self#margin_manager#build();
+            self#margin_manager#build ~call:__FUNCTION__ ();
             Gmisclib.Idle.add ~prio:300 self#margin_manager#draw;
             load#call `End;
             (*if !redraw then*) (GtkBase.Widget.queue_draw text_view#as_widget);
@@ -614,7 +613,12 @@ class page ?file ~project ~offset ~editor () =
         (signal_button_dotview <- Some (editorbar#button_dotview#connect#clicked ~callback:self#show_dep_graph));
         editorbar#button_dotview#misc#set_tooltip_text "Dependency Graph";
         editorbar#button_dotview#misc#set_sensitive (Menu_view.get_switch_view_sensitive editor#project self);
-      end
+      end;
+      self#view#misc#connect#size_allocate ~callback:(fun _ ->
+          if view#mapped then
+            let call = sprintf "size-allocate %s" buffer#filename in
+            margin_manager#build ~call ();
+        ) |> ignore;
 
     val mutable outline_view : Outline.view option = None
 

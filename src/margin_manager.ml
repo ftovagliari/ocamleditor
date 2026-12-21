@@ -101,7 +101,7 @@ class manager ?(overview_ruler_mode=Separated) (view : GText.view) =
       | None -> overview_margins |> List.find_opt (fun m -> m#kind = kind)
       | margin -> margin
 
-    method build () =
+    method build ?(call="") () =
       let vrect = view#visible_rect in
       let height = Gdk.Rectangle.height vrect in
       let top = Gdk.Rectangle.y vrect in

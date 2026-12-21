@@ -686,7 +686,7 @@ let init_page (page : Editor_page.page) =
               margin#disable()
           | `End when !old_is_visible ->
               margin#enable();
-              page#margin_manager#build();
+              page#margin_manager#build ~call:__FUNCTION__ ();
               GtkBase.Widget.queue_draw page#view#as_widget;
           | _ -> ()
         end |> ignore;
