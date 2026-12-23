@@ -15,10 +15,10 @@ let execute_async filename source_code command =
   if !Log.verbosity <= `DEBUG then
     Sys.command "ocamlmerlin -version" |> ignore;
   let (ic, oc, _) as channels = Unix.open_process_full (cmd_line |> String.concat " ") (Unix.environment ()) in
-  try
-    output_string oc source_code;
-    close_out_noerr oc;
-    Async.create ~name:(List.hd command) begin fun () ->
+  Async.create ~name:(List.hd command) begin fun () ->
+    try
+      output_string oc source_code;
+      close_out_noerr oc;
       try
         let json = In_channel.input_all ic in
         Unix.close_process_full channels |> ignore;
@@ -26,11 +26,11 @@ let execute_async filename source_code command =
       with ex ->
         Unix.close_process_full channels |> ignore;
         raise ex
-    end
-  with ex ->
-    close_out_noerr oc;
-    Unix.close_process_full channels |> ignore;
-    raise ex
+    with ex ->
+      close_out_noerr oc;
+      Unix.close_process_full channels |> ignore;
+      raise ex
+  end
 
 let as_cps merlin_func ?name ~filename ~buffer cont =
   merlin_func ~filename ~buffer |> Async.start_with_continuation ?name cont
@@ -205,9 +205,11 @@ let type_enclosing ~position:(line, col) ?expression ?cursor ?verbosity ?index ~
         Error msg.value
   end
 
-let complete_prefix ~position:(line, col) ~prefix ~filename ~buffer =
+let complete_prefix ~position:(line, col) ~prefix ~doc ~types ~filename ~buffer =
   let position = sprintf "%d:%d" line col in
-  [ "complete-prefix"; "-position"; position; "-prefix"; sprintf "\"%s\"" prefix; "-doc true -types true" ]
+  let doc = if doc then "-doc true" else "" in
+  let types = if types then "-types true" else "" in
+  [ "complete-prefix"; "-position"; position; "-prefix"; sprintf "\"%s\"" prefix; doc; types; ]
   |> execute_async filename buffer
   |> Async.map ~name:__FUNCTION__ begin fun json ->
     match Merlin_j.complete_prefix_answer_of_string json with
@@ -222,9 +224,11 @@ let complete_prefix ~position:(line, col) ~prefix ~filename ~buffer =
         Error msg.value
   end
 
-let expand_prefix ~position:(line, col) ~prefix ~filename ~buffer =
+let expand_prefix ~position:(line, col) ~prefix ~doc ~types ~filename ~buffer =
   let position = sprintf "%d:%d" line col in
-  [ "expand-prefix"; "-position"; position; "-prefix";  sprintf "\"%s\"" prefix; "-doc true -types true" ]
+  let doc = if doc then "-doc true" else "" in
+  let types = if types then "-types true" else "" in
+  [ "expand-prefix"; "-position"; position; "-prefix";  sprintf "\"%s\"" prefix; doc; types; ]
   |> execute_async filename buffer
   |> Async.map ~name:__FUNCTION__ begin fun json ->
     match Merlin_j.complete_prefix_answer_of_string json with

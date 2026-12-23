@@ -5,6 +5,7 @@ module ColorOps = Color
 open Printf
 open Markup
 open Preferences
+open Option_syntax
 
 module Log = Common.Log.Make(struct let prefix = "COMPLETION" end)
 let _ =
@@ -24,18 +25,18 @@ module String_utils = struct
         locate_intersection left (Str.first_chars right (len_right - 1))
 end
 
-class widget ~project ~(page : Editor_page.page) ?(use_names=false) ?packing () =
+class widget ~project ~(page : Editor_page.page) ?(use_prefilter=true) ?(incremental=Oe_config.completion_incremental) ?packing () =
   let ebox = GBin.event_box ?packing () in
   let vbox = GPack.vbox ~spacing:5 ~border_width:0 ~packing:ebox#add () in
   let spinner_box = GPack.hbox ~spacing:5 ~border_width:0 ~packing:(vbox#pack ~expand:false) () in
   let spinner = GMisc.spinner ~active:true ~packing:(spinner_box#pack ~expand:false) () in
   let label = GMisc.label ~xalign:0. ~markup:"<span size='x-small'>Press Ctrl+Shift+Space for additional fuzzy results.</span>"
-      ~packing:(vbox#pack ~from:`END) ~show:(not use_names) () in
+      ~packing:(vbox#pack ~from:`END) ~show:use_prefilter () in
   let _ = label#set_opacity 0.62 in
   let _ = GMisc.label ~text:"Loading..." ~xalign:0.0 ~packing:spinner_box#add () in
   let color_emp = (?? Oe_config.diff_color_change) ^ "A0" in
   let `NAME color_emp = Preferences.editor_tag_color_name "uident" in
-  let markup_segment = sprintf "<span color='%s' weight='bold'>" color_emp in
+  let markup_segment = sprintf "<span color='%s'>" color_emp in
   let cols = new GTree.column_list in
   let col_is_exp = cols#add Gobject.Data.boolean in
   let col_prio = cols#add Gobject.Data.float in
@@ -46,7 +47,6 @@ class widget ~project ~(page : Editor_page.page) ?(use_names=false) ?packing () 
   let col_desc = cols#add Gobject.Data.string in
   let col_info = cols#add Gobject.Data.string in
   let model = GTree.list_store cols in
-  let model_sort = GTree.model_sort model in
   let renderer_icon = GTree.cell_renderer_text [
       `FONT Preferences.preferences#get.editor_completion_font; `XPAD 5; `YPAD 0;
     ] in
@@ -62,28 +62,15 @@ class widget ~project ~(page : Editor_page.page) ?(use_names=false) ?packing () 
   let vc_source = GTree.view_column ~renderer:(renderer_score, ["text", col_source]) () in
   let vc_markup = GTree.view_column ~renderer:(renderer, ["markup", col_markup]) () in
   let sw = GBin.scrolled_window ~shadow_type:`NONE ~hpolicy:`NEVER ~vpolicy:`AUTOMATIC ~packing:vbox#add () in
-  let lview = GTree.view ~model:model_sort ~headers_visible:false ~reorderable:false ~packing:sw#add () in
+  let lview = GTree.view ~model ~headers_visible:false ~reorderable:false ~packing:sw#add () in
   let _ = lview#set_enable_search false in
   let _ = lview#set_search_column 1 in
   let _ = lview#append_column vc_source in
   let _ = lview#append_column vc_kind in
   let _ = lview#append_column vc_markup in
   let _ = lview#selection#set_mode `SINGLE in
-  let _ = model_sort#set_sort_column_id col_prio.GTree.index `ASCENDING in
   (*let _ = vc_source#set_visible App_config.application_debug in*)
   let _ = vc_source#set_visible false in
-  let _ =
-    model_sort#set_sort_func col_prio.GTree.index begin fun model r1 r2 ->
-      let s1 = model#get ~row:r1 ~column:col_source in
-      let s2 = model#get ~row:r2 ~column:col_source in
-      let cmp = compare s1 s2 in
-      if cmp = 0 then cmp else begin
-        let p1 = model#get ~row:r1 ~column:col_prio in
-        let p2 = model#get ~row:r2 ~column:col_prio in
-        compare p2 p1
-      end
-    end
-  in
   let view = page#ocaml_view in
   let buffer = view#buffer in
   let merlin merlin_func cont name =
@@ -139,6 +126,7 @@ class widget ~project ~(page : Editor_page.page) ?(use_names=false) ?packing () 
     window#add vbox_window_info#coerce;
     window
   in
+  let summary = GMisc.label ~xalign:0. ~markup:"" ~packing:(vbox#pack ~from:`START) ~show:(!Log.verbosity <= `DEBUG) () in
   object (self)
     inherit GObj.widget ebox#as_widget as super
 
@@ -153,7 +141,9 @@ class widget ~project ~(page : Editor_page.page) ?(use_names=false) ?packing () 
     val mutable adjustment_signals = []
     val mutable view_signals = []
     val mutable current_window_info = []
-    val mutable model_entries : (float ref * GTree.row_reference ref * Merlin_t.entry) list = []
+    val mutable model_entries :
+      (string, string * bool * float * Merlin_t.entry * Names.FS.segment list) Hashtbl.t =
+      Hashtbl.create 7
     val load_start = new load_start()
     val load_complete = new load_complete()
 
@@ -199,7 +189,7 @@ class widget ~project ~(page : Editor_page.page) ?(use_names=false) ?packing () 
     method complete () =
       load_start#call();
       self#disconnect_signals();
-      model_entries <- [];
+      model_entries <- Hashtbl.create 144;
       model#clear();
       count <- 0;
       let position = buffer#get_iter_at_mark `INSERT in
@@ -267,42 +257,43 @@ class widget ~project ~(page : Editor_page.page) ?(use_names=false) ?packing () 
       let position = position#line + 1, position#line_offset in
       (* steps: names, complete_prefix and expand_prefix *)
       let steps = ref 3 in
-      let sync entries name =
-        GtkThread.sync begin fun name ->
+      let sync entries source =
+        GtkThread.sync begin fun source ->
           try
             decr steps;
-            self#add_entries name !steps entries;
+            self#add_entries source !steps entries;
           with ex ->
             Printf.eprintf "%s\n%s\n%s\n%!" __LOC__ (Printexc.to_string ex) (Printexc.get_backtrace());
-        end name
+        end source
       in
-      if use_names || Oe_config.completion_name_table_enabled then begin
-        if String.length (String.trim prefix) >= 2 then begin
+      let prefix = String.trim prefix in
+      let min_path_len = 3 in
+      let fuzzy_algorithm = Fuzzy_search.GreedyFlat min_path_len in
+      if Oe_config.completion_name_table_enabled then begin
+        if String.length prefix >= min_path_len then begin
+          let@ db = !Names.database in
           Async.create ~name:"compl-names" begin fun () ->
-            project |> Names.update_all
-              ~cont:begin fun db ->
-                let entries = Names.filter prefix db in
-                sync entries "N"
-              end;
+            let entries = Names.filter ~strict_mask:use_prefilter ~min_path_len prefix db in
+            sync entries "N"
           end |> Async.start
         end else sync [] "N"
       end else sync [] "N";
-      merlin@@complete_prefix ~position ~prefix |=> begin function
+      merlin@@complete_prefix ~position ~prefix ~doc:true ~types:false |=> begin function
         | Merlin.Ok complete_prefix ->
-            let entries = complete_prefix.Merlin_j.entries |> List.map (fun x -> 1., x, None) in
+            let entries = complete_prefix.Merlin_j.entries |> List.map (fun x -> 1., x, []) in
             sync entries "C";
         | Error _ | Failure _ -> sync [] "C"
         end |=> "complete_prefix";
       if expand then begin
-        merlin@@expand_prefix ~position ~prefix |=> begin function
+        merlin@@expand_prefix ~position ~prefix ~doc:true ~types:false |=> begin function
           | Ok expand_prefix ->
               let entries =
                 expand_prefix.Merlin_j.entries
                 |> List.take 1000
                 |> List.map (fun x ->
-                    match Names.FS.compare Greedy prefix x.Merlin_j.name with
-                    | Some res -> res.Names.FS.score, x, None
-                    | _ -> 1., x, None)
+                    match Names.FS.compare fuzzy_algorithm prefix x.Merlin_j.name with
+                    | Some res -> res.Names.FS.score, x, []
+                    | _ -> 1., x, [])
                 |> List.take 100
               in
               sync entries "E";
@@ -355,7 +346,7 @@ class widget ~project ~(page : Editor_page.page) ?(use_names=false) ?packing () 
         match lview#selection#get_selected_rows with
         | [] -> ()
         | spath :: _ ->
-            let path = model_sort#convert_path_to_child_path spath in
+            let path = spath in
             let row = model#get_iter path in
             let desc = model#get ~row ~column:col_desc in
             let info = model#get ~row ~column:col_info in
@@ -428,91 +419,101 @@ class widget ~project ~(page : Editor_page.page) ?(use_names=false) ?packing () 
     method private selected_path =
       try
         match lview#selection#get_selected_rows with
-        | [ spath ] -> Some (model_sort#convert_path_to_child_path spath)
+        | [ spath ] -> Some spath
         | _ -> None
       with Gpointer.Null -> None
 
     method private add_entries source step entries =
       let is_expand = source = "E" || source = "N" in
-      let add_score = match source with "C" -> 2. | "E" -> 0. | _ -> 0. in
-      let trigger_load_complete is_last =
-        if step <= 0 && is_last && not is_destroyed && not is_complete then (
-          is_complete <- true;
-          load_start_time <- 0.0;
-          load_complete#call count)
+      let source_rank = function "C" -> 0 | "E" -> 1 | _ -> 2 in
+      let new_rank = source_rank source in
+      let compare_item (s1, _, p1, e1, _) (s2, _, p2, e2, _) =
+        let c = Int.compare (source_rank s1) (source_rank s2) in
+        if c <> 0 then c
+        else
+          let c = Float.compare p2 p1 in
+          if c <> 0 then c else String.compare e1.Merlin_t.name e2.Merlin_t.name
       in
-      let add_row (entry : Merlin_j.entry) score marked_string is_last =
-        let score = score +. add_score in
-        let markup =
-          let open Names.FS in
-          match marked_string with
-          | None -> entry.Merlin_t.name
-          | Some (segments : segment list) ->
-              List.fold_right (fun seg acc ->
-                  match seg with
-                  | U s -> s :: acc
-                  | M s -> markup_segment :: s :: "</span>" :: acc
-                ) segments []
-              |> String.concat ""
+      let markup_of_entry entry marked_string =
+        let open Names.FS in
+        match marked_string with
+        | [] -> entry.Merlin_t.name
+        | (segments : segment list) ->
+            List.fold_right begin fun seg acc ->
+              match seg with
+              | U s -> s :: acc
+              | M s -> markup_segment :: s :: "</span>" :: acc
+            end segments []
+            |> String.concat ""
+      in
+      (* 1. Merge + dedup *)
+      let changed = ref false in
+      entries |> List.iter begin fun (score, entry, marked_string) ->
+        let key = entry.Merlin_t.name in
+        match Hashtbl.find_opt model_entries key with
+        | None ->
+            Hashtbl.add model_entries key (source, is_expand, score, entry, marked_string);
+            changed := true
+        | Some (old_src, _, old_score, _, _) ->
+            let old_rank = source_rank old_src in
+            if new_rank < old_rank || (new_rank = old_rank && score > old_score) then begin
+              Hashtbl.replace model_entries key (source, is_expand, score, entry, marked_string);
+              changed := true
+            end
+      end;
+      (* 2. Se non è cambiato nulla (o in modalità non incrementale prima dell'ultimo step), evita clear + rebuild *)
+      let should_render =
+        if incremental then !changed
+        else step <= 0 && Hashtbl.length model_entries > 0
+      in
+      if should_render then begin
+        let sorted =
+          Hashtbl.fold (fun _ v acc -> v :: acc) model_entries []
+          |> List.sort compare_item
         in
-        let row = model#append () in
-        model#set ~row ~column:col_is_exp is_expand;
-        model#set ~row ~column:col_source (sprintf "%s %6.2f" source score);
-        model#set ~row ~column:col_prio score;
-        model#set ~row ~column:col_kind (icon_of_kind entry.Merlin_j.kind);
-        model#set ~row ~column:col_name entry.Merlin_j.name;
-        model#set ~row ~column:col_markup markup;
-        model#set ~row ~column:col_desc entry.Merlin_j.desc;
-        model#set ~row ~column:col_info entry.Merlin_j.info;
-        let path = model#get_path row in
-        model_entries <- (ref score, ref (model#get_row_reference path), entry) :: model_entries;
-        trigger_load_complete is_last;
-        count <- count + 1;
-        row
+        let prev_selected =
+          if incremental then
+            match self#selected_path with
+            | None -> None
+            | Some path ->
+                try
+                  let row = model#get_iter path in
+                  Some (model#get ~row ~column:col_name)
+                with Gpointer.Null -> None
+          else None
+        in
+        lview#set_model None;
+        model#clear ();
+        let selected_path = ref None in
+        let idx = ref 0 in
+        sorted |> List.iter begin fun (src, is_exp, score, entry, marked_string) ->
+          let row = model#append () in
+          model#set ~row ~column:col_is_exp is_exp;
+          model#set ~row ~column:col_source (sprintf "%s %6.2f" src score);
+          model#set ~row ~column:col_prio score;
+          model#set ~row ~column:col_kind (icon_of_kind entry.Merlin_j.kind);
+          model#set ~row ~column:col_name entry.Merlin_j.name;
+          model#set ~row ~column:col_markup (markup_of_entry entry marked_string);
+          model#set ~row ~column:col_desc entry.Merlin_j.desc;
+          model#set ~row ~column:col_info entry.Merlin_j.info;
+          if prev_selected = Some entry.Merlin_j.name then
+            selected_path := Some (GTree.Path.create [!idx]);
+          incr idx
+        end;
+        count <- !idx;
+        lview#set_model (Some (model :> GTree.model));
+        !selected_path |> Option.iter lview#selection#select_path;
+      end;
+      let ready_to_complete =
+        if incremental then (count > 0 || step <= 0)
+        else step <= 0
       in
-      let last_index = List.length entries - 1 in
-      match entries with
-      | [] -> trigger_load_complete (last_index < 0)
-      | entries ->
-          lview#set_model None;
-          let rest = ref entries in
-          let current_i = ref 0 in
-          let last_index = List.length entries - 1 in
-          let process_next () =
-            if is_destroyed then false
-            else match !rest with
-              | [] -> false
-              | (score, (entry : Merlin_j.entry), marked_string) :: xs ->
-                  rest := xs;
-                  let i = !current_i in
-                  incr current_i;
-                  begin
-                    model_entries
-                    |> List.find_opt (fun (_, _, e) -> e.Merlin_j.name = entry.Merlin_j.name)
-                    |> function
-                    | Some (s, rref, _) when score > !s ->
-                        begin
-                          try
-                            s := score;
-                            let row = !rref#iter in
-                            if model#remove row then begin
-                              count <- count - 1;
-                              let row = add_row entry score marked_string (i = last_index) in
-                              rref := model#get_row_reference (model#get_path row)
-                            end else
-                              trigger_load_complete (i = last_index)
-                          with Gpointer.Null as ex ->
-                            Log.println `WARN "%s %s %s" (Printexc.to_string ex) entry.Merlin_j.name source
-                        end
-                    | None ->
-                        add_row entry score marked_string (i = last_index) |> ignore;
-                    | _ ->
-                        trigger_load_complete (i = last_index);
-                  end;
-                  true
-          in
-          ignore (GMain.Idle.add process_next);
-          lview#set_model (Some (model_sort :> GTree.model));
+      if ready_to_complete && not is_destroyed && not is_complete then begin
+        is_complete <- true;
+        load_complete#call count;
+      end else if should_render && not is_destroyed then
+        ksprintf summary#set_label "<span size=\"x-small\" alpha=\"60%%\">%d results (%.2f s)</span>"
+          count (Unix.gettimeofday() -. load_start_time)
 
     method! destroy () =
       window_info#destroy();
@@ -549,6 +550,7 @@ class widget ~project ~(page : Editor_page.page) ?(use_names=false) ?packing () 
       end |> ignore;
 
       self#connect#load_start ~callback:begin fun () ->
+        is_complete <- false;
         load_start_time <- Unix.gettimeofday();
         sw#misc#hide();
         window_compl#resize ~width:1 ~height:1;
@@ -563,6 +565,8 @@ class widget ~project ~(page : Editor_page.page) ?(use_names=false) ?packing () 
         spinner_box#misc#hide();
         if count > 0 && not is_destroyed then begin
           window_compl#resize ~width:1 ~height:200;
+          ksprintf summary#set_label "<span size=\"x-small\" alpha=\"60%%\">%d results in %.2f s</span>"
+            count (Unix.gettimeofday() -. load_start_time);
           self#show_info();
         end else self#destroy()
       end |> ignore;
@@ -583,8 +587,8 @@ and signals ~load_start ~load_complete =
 
 let single_instance = ref None
 
-let create ?(use_names=false) ~project ~page () =
+let create ?(use_prefilter=true) ?(incremental=Oe_config.completion_incremental) ~project ~page () =
   !single_instance |> Option.iter (fun instance -> instance#destroy());
-  let compl = new widget ~use_names ~project ~page () in
+  let compl = new widget ~use_prefilter ~incremental ~project ~page () in
   single_instance := Some compl;
   compl#complete ()

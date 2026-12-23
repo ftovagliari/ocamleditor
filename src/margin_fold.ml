@@ -207,7 +207,11 @@ class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing 
     method id = id
 
     (** The iter where the {i folding point} starts. It is between head and body. *)
-    method folding_point = buffer#get_iter mark_folding_point
+    method folding_point =
+      match mark_folding_point with
+      | `MARK m when not (GtkText.Mark.get_deleted m) ->
+          buffer#get_iter mark_folding_point
+      | _ -> failwith "folding_point deleted"
 
     (** The start of the region to highlight when the mouse pointer is over the expander. *)
     method private head = self#folding_point#set_line_offset 0
@@ -444,7 +448,9 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
                       ex#invalidate();
                       if not is_orphan then begin
                         is_refresh_pending#set true;
-                        Gmisclib.Idle.add (fun () -> self#build ~start:buffer#start_iter ~stop:buffer#end_iter; GtkBase.Widget.queue_draw view#as_widget);
+                        Gmisclib.Idle.add (fun () ->
+                            self#build ~start:buffer#start_iter ~stop:buffer#end_iter;
+                            GtkBase.Widget.queue_draw view#as_widget);
                       end
                     end;
                   end;

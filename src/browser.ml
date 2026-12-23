@@ -1000,7 +1000,10 @@ class browser window =
       editor#connect#add_page ~callback |> ignore;
       editor#connect#after#changed ~callback:update_toolbar_undo |> ignore;
       editor#connect#after#modified_changed ~callback:update_toolbar_save |> ignore;
-      editor#connect#file_saved ~callback:(fun _ -> self#update_git_status ()) |> ignore;
+      editor#connect#file_saved ~callback:begin fun _ ->
+        self#update_git_status ();
+        current_project#get |> Option.iter Names.update_all
+      end |> ignore;
       self#connect#project_opened ~callback:begin fun _ ->
         toolbar#update current_project#get;
         self#set_menu_item_nav_history_sensitive ()
@@ -1037,6 +1040,7 @@ class browser window =
       self#connect#project_opened ~callback:begin fun () ->
         self#update_git_status();
         self#with_current_project (fun proj ->
+            Names.update_all proj;
             opambar#set_switch (if proj.local.opam_switch = "" then None else Some proj.local.opam_switch));
       end |> ignore;
 

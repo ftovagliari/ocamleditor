@@ -74,7 +74,7 @@ let register ~browser =
   end;
   reg "completion_experimental" "Completion (experimental)" ~accels:[ctrl_shift, _space] ~enabled:is_ocaml_source begin fun () ->
     browser#with_current_project begin fun project ->
-      on_page (fun page -> ignore (Completion.create ~use_names:true ~project ~page ()))
+      on_page (fun page -> ignore (Completion.create ~use_prefilter:false ~project ~page ()))
     end
   end;
   reg "quick_info" "Show Quick Info at Cursor" ~accels:[ctrl, _i] ~enabled:is_ocaml_source browser#quick_info_at_cursor;

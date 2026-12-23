@@ -193,7 +193,7 @@ let specs ~browser =
       (fun () -> browser#toolbar#build_current browser);
 
     split 2100 `BUILD_DEP "Build with Dependencies"
-      ~icon:Icon_set.layers
+      ~icon:(Printf.sprintf "  %s  " Icon_set.layers)
       ~menu:(populate_build_deps_menu browser)
       (build_default_target_with_deps browser);
 
