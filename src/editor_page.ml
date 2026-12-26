@@ -26,6 +26,7 @@ open Utils
 open Preferences
 open GUtil
 open Settings_t
+open Option_syntax
 
 module Log = Common.Log.Make(struct let prefix = "EDITOR_PAGE" end)
 let _ =
@@ -125,6 +126,8 @@ class page ?file ~project ~offset ~editor () =
     val mutable signal_button_dotview = None
     val mutable error_margin_markers = []
     val mutable mark_occurrences_manager = None
+    val mutable outline_view : Outline.view option = None
+    val mutable outline_view_signal : GtkSignal.id option = None
 
     method outline = outline
 
@@ -618,9 +621,7 @@ class page ?file ~project ~offset ~editor () =
           if view#mapped then
             let call = sprintf "size-allocate %s" buffer#filename in
             margin_manager#build ~call ();
-        ) |> ignore;
-
-    val mutable outline_view : Outline.view option = None
+        ) |> ignore
 
     (** The outline view of the page, created when first needed. It is not packed anywhere: the browser
         puts the one of the current page in the sidebar. *)
@@ -631,11 +632,20 @@ class page ?file ~project ~offset ~editor () =
           let view = new Outline.view ~outline ~source_view:self#ocaml_view () in
           outline_view <- Some view;
           Gmisclib.Idle.add ~prio:300 view#refresh;
+          outline_view_signal <-
+            Some (view#connect#tooltip ~callback:begin fun (x, y, iter, is_visible) ->
+                let@ qi = quick_info in
+                Quick_info.at_iter qi iter ~xy:(x, y) ~is_visible ()
+              end);
           view
 
     method destroy_outline () =
-      Option.iter (fun (view : Outline.view) -> view#destroy ()) outline_view;
-      outline_view <- None
+      Option.iter begin fun (view : Outline.view) ->
+        outline_view_signal |> Option.iter (GtkSignal.disconnect view#as_widget);
+        view#destroy ()
+      end outline_view;
+      outline_view <- None;
+      outline_view_signal <- None
 
     method connect = signals
     method disconnect = signals#disconnect

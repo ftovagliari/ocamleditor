@@ -102,8 +102,8 @@ class split_button ~(label:GMisc.label) ?(entries=[]) ?(menu_only=false) ?packin
       popover#connect#closed ~callback:begin fun () ->
         button_arrow#set_active false;
         Gmisclib.Idle.add (fun () -> [!!button_action; !!button_arrow] --> "pressed");
-        Gmisclib.Timeout.add_once "" ~ms:500
-          ~callback:(fun () -> menu#children |> List.iter (fun c -> c#destroy())) |> ignore;
+        Gmisclib.Timeout.add_once ~ms:500
+          ~callback:(fun () -> menu#children |> List.iter (fun c -> c#destroy()));
         entries <- [];
       end |> ignore;
 
@@ -151,7 +151,7 @@ class split_button ~(label:GMisc.label) ?(entries=[]) ?(menu_only=false) ?packin
           let label = GMisc.label ~xalign:0. ~packing:mi#add () in
           let callback () =
             cb();
-            Gmisclib.Timeout.add_once "" ~ms:200 ~callback:popover#popdown  |> ignore;
+            Gmisclib.Timeout.add_once ~ms:200 ~callback:popover#popdown;
           in
           label#set_use_markup true;
           label#set_label markup;

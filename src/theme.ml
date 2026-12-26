@@ -19,8 +19,8 @@ class monitor (window : GWindow.window) =
       end |> ignore;
       window#misc#connect#after#style_set ~callback:begin fun () ->
         (* style_set is signaled multiple times on single theme change *)
-        Gmisclib.Timeout.add_once "" ~ms:600 ~callback:(fun () ->
-            is_current_theme_dark#set (Preferences.Theme.is_dark_theme window#coerce)) |> ignore;
+        Gmisclib.Timeout.add_once ~ms:600 ~callback:(fun () ->
+            is_current_theme_dark#set (Preferences.Theme.is_dark_theme window#coerce));
       end |> ignore;
       window#event#connect#focus_in ~callback:begin fun ev ->
         if is_restart_required then begin

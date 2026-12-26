@@ -3,42 +3,47 @@ module ColorOps = Color
 open Preferences
 
 let color_of_kind = function
-  | "Value" -> Preferences.editor_tag_color "uident"
+  | "Value" -> Preferences.editor_tag_color "define"
   | "Type" -> Preferences.editor_tag_color "uident"
   | "Module" -> Preferences.editor_tag_color "uident"
   | "Constructor" -> Preferences.editor_tag_color "uident"
   | "Variant" -> Preferences.editor_tag_color "uident"
-  | "Label" -> Preferences.editor_tag_color "uident"
+  | "Label" -> Preferences.editor_tag_color "label"
   | "Class" -> Preferences.editor_tag_color "structure"
   | "Inherit" -> Preferences.editor_tag_color "structure"
   | "ClassLets" -> ?? Oe_config.warning_underline_color |> GDraw.color
   | "Initializer" -> Preferences.editor_tag_color "structure"
   | "Method" -> Preferences.editor_tag_color "structure"
-  | "ClassType" -> Preferences.editor_tag_color "lident"
-  | "Signature" -> Preferences.editor_tag_color "lident"
+  | "ClassType" -> Preferences.editor_tag_color "structure"
+  | "Signature" -> Preferences.editor_tag_color "uident"
   | "Exn" -> `NAME "red" |> GDraw.color
+  | "Ref" -> Preferences.editor_tag_color "infix"
   | "#" -> Preferences.editor_tag_color "lident"
   | x -> Preferences.editor_tag_color "lident"
+
+let span ?(extra="") ?(text="") color glyph =
+  Printf.sprintf "<span font_family='OCamlEditor' size='large' color='%s'%s>%s</span>%s" color extra glyph text
 
 let icon_of_kind kind =
   let color = kind |> color_of_kind |> ColorOps.name_of_gdk in
   match kind with
-  | "Value" -> sprintf "<span color='%s'></span>" color
-  | "Type" -> sprintf "<span color='%s'>󰬛</span>" color
-  | "Module" -> sprintf "<span color='%s'> </span>" color
-  | "Constructor" -> sprintf "<span color='%s'>󰘵</span>" color
-  | "Variant" -> sprintf "<span color='%s'>󰓼</span>" color
-  | "Label" -> sprintf "<span color='%s'>󰌕</span>" color
-  | "Class" -> sprintf "<span size='larger' color='%s'></span>" color
-  | "ClassType" -> sprintf "<span size='larger' style='italic' color='%s'></span>" color
-  | "Inherit" -> sprintf "<span size='larger' color='%s'>󰁃</span>" color
-  | "Initializer" -> sprintf "<span color='%s'>󰰄</span>  initializer" color
-  | "Method" -> sprintf "<span color='%s'></span>" color
-  | "Signature" -> sprintf "<span size='larger' color='%s'> </span>" color
-  | "Exn" -> sprintf "<span style='italic' color='%s'>󱈸</span>" color
-  | "#" -> sprintf "<span color='%s'></span>" color
-  | "ClassLets" -> sprintf "<span color='%s'></span> <i>let bindings</i>" color
-  | x -> sprintf "<span color='%s'>%s</span>" color x
+  | "ValueFun"    -> span color "󰡱"
+  | "Value"       -> span color ""
+  | "Ref"         -> span ~extra:" weight='600'" color ""
+  | "Type"        -> span color "\u{1D495}"
+  | "Module"      -> span color "󰆦"
+  | "Signature"   -> span color "󰆧"
+  | "Constructor" -> span ~extra:" weight='600'" color "|"
+  | "Label"       -> span color "󰅩"
+  | "Class"       -> span color ""
+  | "ClassType"   -> span ~extra:" alpha='60%'" color ""
+  | "Method"      -> span color ""
+  | "Inherit"     -> span ~extra:" weight='600'" color "󰁃"
+  | "Initializer" -> span color ~text:"\u{2000}<i>initializer</i>" "󰰄"
+  | "Exn"         -> span ~extra:" style='italic'" color "󱈸"
+  | "ClassLets"   -> span color ~text:"<i>let bindings</i>" ""
+  | "#"           -> span color "#"
+  | x           -> span color x
 
 let type_info ?(color=Oe_config.colored_types) ?link text =
   if color || link <> None then

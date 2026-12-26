@@ -111,7 +111,7 @@ class pref_view title ?packing () =
         callback();*)
       self#misc#connect#style_set ~callback:begin fun () ->
         (* style_set is signaled multiple times on single theme change *)
-        Gmisclib.Timeout.add_once "" ~ms:600 ~callback:self#check_is_dark_theme;
+        Gmisclib.Timeout.add_once ~ms:600 ~callback:self#check_is_dark_theme;
       end |> ignore;
       match Preferences.Theme.directory with
       | Some _ ->

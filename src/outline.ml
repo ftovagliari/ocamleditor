@@ -11,10 +11,9 @@ let _ =
   Log.set_verbosity `WARN
 
 exception Break of Gtk.tree_iter
-
 exception Found of string list * float
 
-let enable_fuzzy_search = true
+let debouncer = Debouncer.create ~ms:200 ()
 
 open GUtil
 
@@ -50,7 +49,7 @@ class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
     val mutable committed = 0 (* number of the last update applied *)
     val mutable reset_pending = false
     val mutable last_commit_time = 0.0
-    val reset = new reset()
+    val reset = new reset_tooltip()
     val changes = new changes()
 
     method get = outline
@@ -250,7 +249,7 @@ class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
 
   end
 
-and reset () = object inherit [unit] signal () end
+and reset_tooltip () = object inherit [unit] signal () end
 and changes () = object inherit [Outline_diff.t] signal () end
 and outline_signals ~reset ~changes =
   object
@@ -279,13 +278,12 @@ class view ~(outline : Oe.outline) ~(source_view : Ocaml_text.view) ?packing () 
   let sw                     = GBin.scrolled_window
       ~shadow_type:`NONE ~hpolicy:`AUTOMATIC ~vpolicy:`AUTOMATIC ~packing:vbox#add () in
   let view                   = GTree.view ~model ~headers_visible:false
-      ~enable_search:true ~search_column:2 ~tooltip_column:col_type.GTree.index
-      ~packing:sw#add ()
+      ~enable_search:true ~search_column:2 ~packing:sw#add ()
   in
   let renderer_markup        = GTree.cell_renderer_text [`YPAD 0] in
-  let vc                     = GTree.view_column ~renderer:(renderer_markup, ["markup", col_markup]) () in
-  let _                      = vc#set_sizing `FIXED in
-  let _                      = vc#set_fixed_width 50 in
+  let vc                     = GTree.view_column () in
+  let _ = vc#pack ~expand:true renderer_markup in
+  let _ = vc#add_attribute renderer_markup "markup" col_markup in
   let _                      = view#append_column vc in
   let _                      = view#selection#set_mode `SINGLE in
   let _                      = view#misc#set_property "enable-tree-lines" (`BOOL true) in
@@ -331,6 +329,7 @@ class view ~(outline : Oe.outline) ~(source_view : Ocaml_text.view) ?packing () 
     val tool_collapse_all = GButton.tool_button ~packing:toolbar#insert ()
     val tool_goto_cursor_position = GButton.tool_button ~packing:toolbar#insert ()
     val tool_follow_cursor = GButton.toggle_tool_button ~active:true ~packing:toolbar#insert ()
+    val tooltip_event = new tooltip ()
 
     initializer
       self#update_preferences();
@@ -389,6 +388,44 @@ class view ~(outline : Oe.outline) ~(source_view : Ocaml_text.view) ?packing () 
         GtkSignal.disconnect source_view#as_view sig_focus_in;
         GtkSignal.disconnect source_view#as_view sig_focus_out;
       end |> ignore;
+      (* Tooltips *)
+      view#misc#set_has_tooltip true;
+      let last_tooltip_path = ref "" in
+      let last_tooltip_visible = ref true in
+      let reset_tooltip () =
+        last_tooltip_path := "";
+        last_tooltip_visible := false;
+        Quick_info.reset ~hide:true ();
+        false
+      in
+      view#misc#connect#query_tooltip ~callback:begin fun ~x ~y ~kbd:_ tooltip ->
+        match view#get_path_at_pos ~x ~y with
+        | Some (path, col, cell_x, cell_y) ->
+            if GTree.Path.to_string path <> !last_tooltip_path || not !last_tooltip_visible then
+              Debouncer.schedule debouncer begin fun () ->
+                let xp, _ = Gdk.Window.get_pointer_location view#misc#window in
+                let rect = view#get_cell_area ~path ~col () in
+                let w = Gdk.Rectangle.width rect in
+                let overflow = int_of_float (sw#hadjustment#upper -. sw#hadjustment#page_size) in
+                reset_tooltip () |> ignore;
+                if xp >= (w - overflow) / 2 then begin
+                  let start, stop = self#get_definition_in_buffer path in
+                  last_tooltip_path := GTree.Path.to_string path;
+                  last_tooltip_visible := true;
+                  let x0, y0 = Gdk.Window.get_origin view#misc#window in
+                  let bx = Gdk.Rectangle.x rect in
+                  let by = Gdk.Rectangle.y rect in
+                  let x = x0 + bx + w - overflow in
+                  let y = y0 + by in
+                  tooltip_event#call (x, y, start, last_tooltip_visible);
+                end
+              end;
+            false
+        | None -> reset_tooltip ();
+      end |> ignore;
+      view#event#connect#leave_notify ~callback:(fun _ ->
+          Gmisclib.Timeout.add_once ~ms:300 ~callback:reset_tooltip;
+          false) |> ignore;
 
     method outline = outline
 
@@ -403,6 +440,18 @@ class view ~(outline : Oe.outline) ~(source_view : Ocaml_text.view) ?packing () 
           let acc = self#fold_depth_first f parent tl acc in
           acc
 
+    method private get_definition_in_buffer path =
+      let row = model#get_iter path in
+      let node = model#get ~row ~column:col_data in
+      let start, stop =
+        node.ol_selection
+        |> Option.map (fun (x : Merlin_t.selection) -> x.start, x.stop)
+        |> Option.value ~default:(node.ol_start, node.ol_stop)
+      in
+      let start = get_iter_at_linechar buffer#as_gtext_buffer start in
+      let stop = get_iter_at_linechar buffer#as_gtext_buffer stop in
+      start, stop
+
     (** Jumps to the definition of the currently selected outline item.
         Selects the identifier name in the source buffer and scrolls it into view. *)
     method jump_to_definition () =
@@ -411,15 +460,7 @@ class view ~(outline : Oe.outline) ~(source_view : Ocaml_text.view) ?packing () 
       | path :: _ ->
           begin
             try
-              let row = model#get_iter path in
-              let node = model#get ~row ~column:col_data in
-              let start, stop =
-                node.ol_selection
-                |> Option.map (fun (x : Merlin_t.selection) -> x.start, x.stop)
-                |> Option.value ~default:(node.ol_start, node.ol_stop)
-              in
-              let start = get_iter_at_linechar buffer#as_gtext_buffer start in
-              let stop = get_iter_at_linechar buffer#as_gtext_buffer stop in
+              let start, stop = self#get_definition_in_buffer path in
               buffer#select_range start stop;
               source_view#scroll_aligned start;
             with Invalid_linechar pos ->
@@ -531,17 +572,16 @@ class view ~(outline : Oe.outline) ~(source_view : Ocaml_text.view) ?packing () 
       end
 
     method private create_markup node =
-      (Markup.icon_of_kind node.ol_kind) ^ "   " ^
-      (Glib.Markup.escape_text node.ol_name) ^ "" ^
-      (match node.ol_type with
-       | Some typ ->
-           let sep = if String.length typ <= 50 then ": " else "\n\t" in
-           let flatten = String.length typ >= 100 in
-           "<span size='x-small' alpha='62%'> " ^ sep ^
-           (if flatten then Markup.type_info typ |> String.replace_all ~sub:"\n" ~by:" "
-            else Markup.type_info typ |> String.replace_all ~sub:"\n" ~by:"\n\t") ^
-           "</span><span alpha='100%'> </span>" (* Fix for GTK/Cairo *)
-       | _ -> "")
+      let typ, is_ref = match node.ol_type with
+        | Some typ ->
+            let is_ref = String.ends_with ~suffix:" ref" typ in
+            "<span size='small' alpha='70%'> : " ^
+            (Markup.type_info typ |> String.replace_all ~sub:"\n" ~by:" ") ^
+            "</span><span alpha='100%'> </span>" (* Fix for GTK/Cairo *), is_ref
+        | _ -> "", false
+      in
+      (Markup.icon_of_kind (if is_ref then "Ref" else node.ol_kind)) ^ "   " ^
+      (Glib.Markup.escape_text node.ol_name) ^ "" ^ typ
 
     method private reset () =
       Log.println `DEBUG "***** RESET BEGIN *****";
@@ -564,7 +604,7 @@ class view ~(outline : Oe.outline) ~(source_view : Ocaml_text.view) ?packing () 
         model#set ~row ~column:col_line node.ol_start.line;
         model#set ~row ~column:col_kind node.ol_kind;
         model#set ~row ~column:col_name node.ol_name;
-        model#set ~row ~column:col_type (Option.map Glib.Markup.escape_text node.ol_type);
+        model#set ~row ~column:col_type (node.ol_type |> Option.map (fun x -> Glib.Markup.escape_text x |> String.replace_all ~sub:"\n" ~by:" "));
         model#set ~row ~column:col_node_path child_path;
         let markup = self#create_markup node in
         model#set ~row ~column:col_markup markup;
@@ -783,4 +823,14 @@ class view ~(outline : Oe.outline) ~(source_view : Ocaml_text.view) ?packing () 
       code_font_family <-
         String.sub base_font 0 (Option.value (String.rindex_opt base_font ' ') ~default:(String.length base_font));
 
+    method connect = new signals ~tooltip:tooltip_event
+
+  end
+
+and tooltip () = object inherit [int * int * GText.iter * bool ref] signal () end
+
+and signals ~tooltip =
+  object
+    inherit ml_signals [tooltip#disconnect]
+    method tooltip = tooltip#connect ~after
   end

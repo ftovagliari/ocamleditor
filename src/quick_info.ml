@@ -35,9 +35,11 @@ type t = {
   motion_notify_signal : GtkSignal.id list ref;
   key_press_signal : GtkSignal.id list ref;
   mutable is_active : bool;
-  mutable show_at : (int * int) option;
+  mutable show_at : coord_system option;
   mutable markup_odoc : Markup.odoc;
 }
+
+and coord_system = Window of int * int | View of int * int
 
 type hover = {
   window : GWindow.window;
@@ -53,6 +55,7 @@ type hover = {
   mutable iter : GText.iter option;
   mutable page : page option;
   mutable effect_timer : Glib.Timeout.id option;
+  mutable is_visible : bool GUtil.variable
 }
 
 let type_link_prefix = "ocamleditor-type:"
@@ -228,6 +231,9 @@ let setup_hover () =
   window#set_urgency_hint false;
   window#set_accept_focus false;
   window#misc#set_can_focus false;
+  let is_visible = new GUtil.variable true in
+  window#misc#connect#show ~callback:(fun () -> is_visible#set true) |> ignore;
+  window#misc#connect#hide ~callback:(fun () -> is_visible#set false) |> ignore;
   (*let sw = GBin.scrolled_window ~hpolicy:`AUTOMATIC ~vpolicy:`AUTOMATIC ~show:true ~packing:window#add () in*)
   let vbox = GPack.vbox ~border_width:5 ~spacing:5 ~packing:window#add(*sw#add_with_viewport*) () in
   let fullname_label =
@@ -254,7 +260,7 @@ let setup_hover () =
       window; fullname_label; typexpr_label; vars_label; doc_label;
       range = None; last_pos = (0, 0); effect_timer = None;
       is_pointer_over = false; is_pinned = false; has_scroll = false;
-      iter = None; page = None;
+      iter = None; page = None; is_visible
     }
   in
   let iter_at_pointer (view : GText.view) =
@@ -375,7 +381,7 @@ let show qi hover x y =
 
 let display qi tooltip_x tooltip_y start stop =
   !hover |> Option.iter begin fun hover ->
-    if qi.view#has_focus then
+    if true || qi.view#has_focus then
       try
         let rstart = qi.view#get_iter_location start in
         let _, ystart = qi.view#buffer_to_window_coords ~tag:`WIDGET
@@ -390,10 +396,13 @@ let display qi tooltip_x tooltip_y start stop =
              not (px - t <= tooltip_x && tooltip_x <= px + t && py - t <= tooltip_y && tooltip_y <= py + t)
           then raise (Printf.ksprintf invalid_arg "%d,%d %d,%d" tooltip_x tooltip_y px py);
           match qi.show_at with
-          | Some (x, y) ->
+          | Some (View (x, y)) ->
               qi.show_at <- None;
-              pX - px + x, pY - py + y
-          | _ ->
+              pX - px + x, pY - py + y;
+          | Some (Window (x, y)) ->
+              qi.show_at <- None;
+              x, y;
+          | None ->
               let _, lh = qi.view#get_line_yrange start in
               pX (*- px + xstart*) - 13, pY - py + ystart + lh - qi.view#pixels_below_lines
         in
@@ -501,7 +510,7 @@ let ocp_index_fullname qi start stop k =
   end
 
 let collect_info qi (iter : GText.iter) ~continue_with =
-  if qi.view#has_focus then begin
+  if true || qi.view#has_focus then begin
     !hover |> Option.iter begin fun hover ->
       hover.page <- Some qi.page;
       hover.iter <- Some iter;
@@ -599,14 +608,27 @@ let setup_tooltip_toggle qi =
   in
   enable_key_press qi
 
-let at_iter qi (iter : GText.iter) () =
-  let rect = qi.view#get_iter_location iter in
-  let x = Gdk.Rectangle.x rect in
-  let y = Gdk.Rectangle.y rect in
-  let x, y = qi.view#buffer_to_window_coords ~x ~y ~tag:`WIDGET in
-  qi.show_at <- Some (x, y + Gdk.Rectangle.height rect);
-  setup_tooltip_toggle qi;
-  process_location qi x y
+let at_iter qi (iter : GText.iter) ?xy ?(is_visible : bool ref option) () =
+  match xy with
+  | Some (x, y) ->
+      qi.show_at <- Some (Window (x, y));
+      collect_info qi iter ~continue_with:(display qi x y);
+      let@ is_visible = is_visible in
+      let@ hover = !hover in
+      let id = ref None in
+      id := Some (hover.is_visible#connect#after#changed ~callback:begin fun visible ->
+          is_visible := visible;
+          let@ id = !id in
+          if not visible then hover.is_visible#connect#disconnect id
+        end);
+  | _ ->
+      let rect = qi.view#get_iter_location iter in
+      let x = Gdk.Rectangle.x rect in
+      let y = Gdk.Rectangle.y rect in
+      let x, y = qi.view#buffer_to_window_coords ~x ~y ~tag:`WIDGET in
+      qi.show_at <- Some (View (x, y + Gdk.Rectangle.height rect));
+      setup_tooltip_toggle qi;
+      process_location qi x y
 
 let debouncer = Debouncer.create ~ms:250 ()
 
