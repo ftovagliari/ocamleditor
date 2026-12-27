@@ -393,6 +393,7 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
     val changed = new changed ()
     val mutable signals = []
     val mutable last_left = 0
+    val mutable reposition_pending = false
 
     method scope = Local
     method kind = FOLDING
@@ -402,16 +403,27 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
 
     method is_refresh_pending = is_refresh_pending
 
-    method build ~start ~stop =
-      if self#is_visible then
-        Prf.register Prf.draw_margin_fold begin fun () ->
+    method private schedule_reposition () =
+      if not reposition_pending then begin
+        reposition_pending <- true;
+        Gmisclib.Idle.add begin fun () ->
+          reposition_pending <- false;
           let vrect = view#visible_rect in
           let top = Gdk.Rectangle.y vrect in
           let height = Gdk.Rectangle.height vrect in
+          expanders |> List.iter (fun ex ->
+              if ex#is_valid then
+                if ex#is_hidden then ex#misc#hide() else ex#show top last_left height);
+        end
+      end
+
+    method build ~start ~stop =
+      if self#is_visible then
+        Prf.register Prf.draw_margin_fold begin fun () ->
           if outline#is_valid (*&& not error_manager#has_errors#get*) then
             try
               if is_refresh_pending#get then begin
-                Log.println `DEBUG "DRAW_MARGIN: is_refresh_pending = %b, expanders = %d, outline = %d"
+                Log.println `DEBUG "BUILD: is_refresh_pending = %b, expanders = %d, outline = %d"
                   is_refresh_pending#get (List.length expanders) (List.length outline#get);
                 let methods = ref [] in
                 let cleanup () =
@@ -427,7 +439,6 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
                   let seen = ref [] in
                   outline#get |> Outline.iter_depth_first begin fun parent node ->
                     try
-                      Log.println `DEBUG "%s %s %s - %s" node.ol_kind node.ol_name !!(node.ol_start) !!(node.ol_stop);
                       if node.ol_kind = "Method" || node.ol_kind = "Initializer" then methods := node :: !methods
                       else self#upsert_expander seen node;
                     with (Invalid_linechar _) as ex ->
@@ -462,8 +473,7 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
               is_refresh_pending#set true
           else
             Log.println `TRACE "Outline is not valid. Skipping draw folds.";
-          expanders |> List.iter (fun ex ->
-              if ex#is_hidden then ex#misc#hide() else ex#show top last_left height);
+          self#schedule_reposition();
         end ()
 
     method draw_margin ~view ~drawable ~top ~left ~height ~start ~stop =
@@ -654,8 +664,8 @@ let init_page (page : Editor_page.page) =
           ) |> ignore;*)
         margin#connect#begin_expander_toggled ~callback:(fun (expander, nested) ->
             nested := margin#find_nested_expanders expander) |> ignore;
-        margin#connect#expander_toggled ~callback:begin fun _ ->
-          page#margin_manager#build();
+        margin#connect#after#expander_toggled ~callback:begin fun exp ->
+          page#margin_manager#build ();
           Gmisclib.Idle.add (fun () -> GtkBase.Widget.queue_draw page#view#as_widget)
         end |> ignore;
         page#misc#connect#destroy ~callback:begin fun () ->
