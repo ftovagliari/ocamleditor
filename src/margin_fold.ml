@@ -305,7 +305,8 @@ class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing 
         hide ~start:self#body#forward_line ~stop:self#foot;
         cont()
       end;
-      buffer#apply_tag tag_highlight ~start:self#head ~stop:self#head#forward_to_line_end;
+      if Oe_config.code_folding_style = `ELLIPSIS then
+        buffer#apply_tag tag_highlight ~start:self#head ~stop:self#head#forward_to_line_end;
 
     method private show_region ?(segments=[self#body#forward_line, self#foot]) ?(transition=true) ?(cont=ignore) () =
       Log.println `DEBUG "    show_region %d -- %s" self#id (Region.to_string (self#body, self#foot));
@@ -365,7 +366,9 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
   let size = if is_debug then 30 else 18 in
   let spacing = 5 in
   let buffer = view#obuffer in
-  let color_expander = Preferences.editor_tag_color_name "comment" in
+  let color_expander =
+    Preferences.editor_tag_color_name
+      (match Oe_config.code_folding_style with `LINE -> "lident" | `ELLIPSIS -> "comment") in
   let color_occurrences = `NAME ?? (Preferences.preferences#get.Settings_j.editor_mark_occurrences_bg_color) in
   let tag_highlight = Text_tag.main.fold_highlight in
   let tag_invisible = Text_tag.main.fold_invisible in
@@ -568,14 +571,41 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
           false
       | _ -> false
 
+    method draw_fold _ =
+      match view#get_window `TEXT with
+      | Some window ->
+          let drawable = Gdk.Cairo.create window in
+          set_line_attributes drawable ~width:2 ~style:`ON_OFF_DASH ();
+          set_foreground drawable color_expander;
+          let vrect = view#visible_rect in
+          let y0 = Gdk.Rectangle.y vrect in
+          let width = Gdk.Rectangle.width vrect in
+          expanders
+          |> List.iter begin fun expander ->
+            if expander#is_collapsed && expander#is_visible then
+              let start = expander#body in
+              let y, height = view#get_line_yrange start in
+              let x, _ = view#buffer_to_window_coords ~tag:`TEXT ~x:width ~y in
+              let y = y + height - y0 + 1 + view#pixels_above_lines in
+              if expander#contains_mark_occurrence then begin
+                set_foreground drawable color_occurrences;
+                rectangle drawable ~x:0 ~y:(y - 4) ~filled:true ~width ~height:8 ();
+                set_foreground drawable color_expander;
+              end;
+              line drawable 0 y x y;
+          end;
+          false
+      | _ -> false
+
     method iter_expanders func = List.iter func expanders
 
     method find_expander iter =
       expanders |> List.find_opt (fun exp -> exp#contains iter)
 
     method private connect_signals () =
+      let callback = match Oe_config.code_folding_style with `LINE -> self#draw_fold | `ELLIPSIS -> self#draw_ellipsis in
       signals <- [
-        `VIEW (view#misc#connect#after#draw ~callback:self#draw_ellipsis);
+        `VIEW (view#misc#connect#after#draw ~callback);
         `BUFFER (buffer#connect#mark_set ~callback:begin fun _ mark ->
             match GtkText.Mark.get_name mark with
             | Some "insert" ->

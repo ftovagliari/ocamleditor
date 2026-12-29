@@ -157,14 +157,6 @@ let specs ~browser =
 
     separator 1500;
 
-    button 1400 `COMPILE_FILE "Compile Current File"
-      ~icon:Icon_set.toolbar_compile_file
-      (fun () ->
-         browser#editor#with_current_page begin fun p ->
-           if preferences#get.editor_save_all_bef_comp then editor#save_all ();
-           p#compile_buffer ?join:None ()
-         end);
-
     button 1600 `SHOW_TARGETS "Targets"
       ~icon:Icon_set.toolbar_targets
       (fun () ->
@@ -181,6 +173,14 @@ let specs ~browser =
       (fun () -> browser#toolbar#clean_current browser);
 
     separator 1850;
+
+    button 1870 `COMPILE_FILE "Compile Current File"
+      ~icon:Icon_set.toolbar_compile_file
+      (fun () ->
+         browser#editor#with_current_page begin fun p ->
+           if preferences#get.editor_save_all_bef_comp then editor#save_all ();
+           p#compile_buffer ?join:None ()
+         end);
 
     split 1900 `COMPILE "Compile..."
       ~icon:Icon_set.toolbar_compile

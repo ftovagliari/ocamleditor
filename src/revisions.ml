@@ -202,14 +202,14 @@ class widget ~page ?packing () =
       ignore_whitespace <- button_ignore_ws#get_active;
       self#view_diff();
 
-    method private reduce_font_size ocamlview =
-      let fd : GPango.font_description = ocamlview#view#misc#pango_context#font_description in
+    method private reduce_font_size ocamlview = ()
+    (*let fd : GPango.font_description = ocamlview#view#misc#pango_context#font_description in
       let size = fd#size in
       if size - Pango.scale >= (7 * Pango.scale) then begin
-        let size = size - 2 * Pango.scale in
-        fd#modify ~size ();
-        ocamlview#view#misc#modify_font fd;
-      end;
+      let size = size - 1 * Pango.scale in
+      fd#modify ~size ();
+      ocamlview#view#misc#modify_font fd;
+      end;*)
 
     method private view_diff () =
       match view#selection#get_selected_rows with

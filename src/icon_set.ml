@@ -213,6 +213,6 @@ let git_branch = "\u{f062c}" (** 󰘬 *)
 
 let git_path = "\u{e65d}" ^ " " (**  *)
 
-let layers = "󰌨"
+let layers = ""
 
 let dots_vertical = "󰇙"
