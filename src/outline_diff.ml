@@ -51,7 +51,8 @@ let equal_node a b =
   a.ol_type = b.ol_type &&
   a.ol_deprecated = b.ol_deprecated &&
   a.ol_selection = b.ol_selection &&
-  a.ol_level = b.ol_level
+  a.ol_level = b.ol_level &&
+  a.ol_flavor = b.ol_flavor
 
 let rec diff_outlines_with_path
     (parent_path : node_path)

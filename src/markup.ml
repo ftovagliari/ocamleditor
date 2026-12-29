@@ -8,7 +8,7 @@ let color_of_kind = function
   | "Module" -> Preferences.editor_tag_color "uident"
   | "Constructor" -> Preferences.editor_tag_color "uident"
   | "Variant" -> Preferences.editor_tag_color "uident"
-  | "Label" -> Preferences.editor_tag_color "label"
+  | "Label" -> Preferences.editor_tag_color "uident"
   | "Class" -> Preferences.editor_tag_color "structure"
   | "Inherit" -> Preferences.editor_tag_color "structure"
   | "ClassLets" -> ?? Oe_config.warning_underline_color |> GDraw.color
@@ -22,28 +22,49 @@ let color_of_kind = function
   | x -> Preferences.editor_tag_color "lident"
 
 let span ?(extra="") ?(text="") color glyph =
-  Printf.sprintf "<span font_family='OCamlEditor' size='large' color='%s'%s>%s</span>%s" color extra glyph text
+  Printf.sprintf "<span font_family='OCamlEditor' color='%s'%s>%s</span>%s" color extra glyph text
 
 let icon_of_kind kind =
   let color = kind |> color_of_kind |> ColorOps.name_of_gdk in
   match kind with
-  | "ValueFun"    -> span color "󰡱"
-  | "Value"       -> span color ""
-  | "Ref"         -> span ~extra:" weight='600'" color ""
+  | "Value"       -> span color ""
+  | "Ref"         -> span color ~extra:" weight='600'" ""
   | "Type"        -> span color "\u{1D495}"
   | "Module"      -> span color "󰆦"
   | "Signature"   -> span color "󰆧"
-  | "Constructor" -> span ~extra:" weight='600'" color "|"
-  | "Label"       -> span color "󰅩"
-  | "Class"       -> span color ""
-  | "ClassType"   -> span ~extra:" alpha='60%'" color ""
+  | "Constructor" -> span color ~extra:" size='smaller'" ""
+  | "Label"       -> span color ~extra:" size='smaller'" "󰫍"
+  | "Class"       -> span color ~extra:" size='larger'" ""
+  | "ClassType"   -> span color ~extra:" size='larger' alpha='60%'" ""
   | "Method"      -> span color ""
-  | "Inherit"     -> span ~extra:" weight='600'" color "󰁃"
+  | "Inherit"     -> span color ~extra:" weight='600'" "󰁃"
   | "Initializer" -> span color ~text:"\u{2000}<i>initializer</i>" "󰰄"
-  | "Exn"         -> span ~extra:" style='italic'" color "󱈸"
+  | "Exn"         -> span color ~extra:" style='italic'" ""
   | "ClassLets"   -> span color ~text:"<i>let bindings</i>" ""
   | "#"           -> span color "#"
   | x           -> span color x
+
+(** Icon of an outline node: its flavor, when there is one, refines the kind. *)
+let icon_of_node { Merlin_t.ol_kind; ol_flavor; _ } =
+  let color () = ol_kind |> color_of_kind |> ColorOps.name_of_gdk in
+  let glyph ?extra glyph = span ?extra (color ()) glyph in
+  let faded = " alpha='50%'" in
+  let priv = sprintf
+      "%s<sub><span color='%s'>\u{2005}%s</span></sub>"
+      Icon_set.outline_method
+      (Preferences.editor_tag_color "lident" |> ColorOps.name_of_gdk)
+      Icon_set.outline_private
+  in
+  match ol_flavor with
+  | Merlin_t.Default  -> icon_of_kind ol_kind
+  | Record            -> glyph Icon_set.outline_record
+  | Variant           -> glyph Icon_set.outline_variant
+  | Alias             -> glyph Icon_set.outline_alias
+  | Abstract          -> glyph Icon_set.outline_abstract
+  | Function          -> glyph Icon_set.outline_function
+  | Private           -> glyph priv
+  | Private_virtual   -> glyph ~extra:faded priv
+  | Virtual           -> glyph ~extra:faded Icon_set.outline_method
 
 let type_info ?(color=Oe_config.colored_types) ?link text =
   if color || link <> None then

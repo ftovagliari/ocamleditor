@@ -129,6 +129,18 @@ type outline_answer = [
 
 type outline_value = { value : outline list }
 
+type ol_flavor = [
+  | Default
+  | Record
+  | Variant
+  | Alias
+  | Abstract
+  | Function
+  | Private
+  | Virtual
+  | Private_virtual
+] <ocaml repr="classic">
+
 type outline = {
   ol_start <json name="start"> <ocaml mutable> : pos;
   ol_stop <json name="end"> <ocaml mutable> : pos;
@@ -140,6 +152,7 @@ type outline = {
   ?ol_selection <json name="selection"> <ocaml mutable> : selection option;
   ~ol_level <ocaml mutable default="0"> : int;
   ~ol_parent <ocaml mutable default="None"> : outline option;
+  ~ol_flavor <ocaml default="Default"> : ol_flavor;
 }
 
 type locate_answer = [

@@ -85,6 +85,20 @@ let outline_sort_by_name = "\u{f05bd}" (** 󰖽 *)
 
 let outline_sort_by_kind = "\u{f1385}" (** 󱎅 *)
 
+let outline_record = "" (**  *)
+
+let outline_variant = "" (**  *)
+
+let outline_alias = "" (**  *)
+
+let outline_abstract = "" (**  *)
+
+let outline_function = "󰡱" (** 󰡱 *)
+
+let outline_private = "" (**  *)
+
+let outline_method = "\u{ea8c}" (**  *)
+
 let editor_font_increase = "\u{f09f4}" (** 󰧴 *)
 
 let editor_font_decrease = "\u{f09f3}" (** 󰧳 *)
