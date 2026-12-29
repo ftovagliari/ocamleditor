@@ -88,6 +88,7 @@ class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
                     ol_selection = Some { start; stop = stop_init };
                     ol_type = None;
                     ol_deprecated = false;
+                    ol_flavor = Default;
                     ol_parent = Some class_node;
                     ol_children = [];
                     ol_level = class_node.ol_level + 1;
@@ -107,6 +108,7 @@ class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
                 ol_selection = Some { start; stop };
                 ol_type = None;
                 ol_deprecated = false;
+                ol_flavor = Default;
                 ol_parent = Some class_node;
                 ol_children = [];
                 ol_level = class_node.ol_level + 1;
@@ -121,6 +123,7 @@ class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
                 ol_selection = Some { start = pos_0; stop = pos_0 };
                 ol_type = None;
                 ol_deprecated = false;
+                ol_flavor = Default;
                 ol_parent = Some class_node;
                 ol_children = [];
                 ol_level = class_node.ol_level + 1;
@@ -143,6 +146,7 @@ class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
                 ol_selection = Some { start = ol_start_sel; stop = ol_stop_sel };
                 ol_type = None;
                 ol_deprecated = false;
+                ol_flavor = Default;
                 ol_parent = Some class_lets;
                 ol_children = [];
                 ol_level = class_node.ol_level + 2;
@@ -184,12 +188,15 @@ class model ~(buffer : Ocaml_text.buffer) () : Oe.outline =
                   ol_selection = Some { start = ol_start; stop = ol_stop };
                   ol_type = None;
                   ol_deprecated = false;
+                  ol_flavor = Default;
                   ol_parent = None;
                   ol_children = [];
                   ol_level = 0;
                 }
               end
             in
+
+            let ol = Outline_flavor.annotate ~source:source_code ol in
 
             (* [outline] and the view must be touched only by the main thread. *)
             GtkThread.async begin fun () ->
@@ -577,10 +584,12 @@ class view ~(outline : Oe.outline) ~(source_view : Ocaml_text.view) ?packing () 
             let is_ref = String.ends_with ~suffix:" ref" typ in
             "<span size='small' alpha='70%'> : " ^
             (Markup.type_info typ |> String.replace_all ~sub:"\n" ~by:" ") ^
-            "</span><span alpha='100%'> </span>" (* Fix for GTK/Cairo *), is_ref
+            "</span><span alpha='100%'> </span>" (* Fix for GTK/Cairo *),
+            (* A function returning a reference is not a reference. *)
+            is_ref && node.ol_flavor <> Function
         | _ -> "", false
       in
-      (Markup.icon_of_kind (if is_ref then "Ref" else node.ol_kind)) ^ "   " ^
+      (if is_ref then Markup.icon_of_kind "Ref" else Markup.icon_of_node node) ^ "   " ^
       (Glib.Markup.escape_text node.ol_name) ^ "" ^ typ
 
     method private reset () =
@@ -636,6 +645,7 @@ class view ~(outline : Oe.outline) ~(source_view : Ocaml_text.view) ?packing () 
         ol_selection = Some { start = pos_0; stop = pos_0 };
         ol_type = None;
         ol_deprecated = false;
+        ol_flavor = Default;
         ol_level = 0;
         ol_parent = None;
         ol_children = []
