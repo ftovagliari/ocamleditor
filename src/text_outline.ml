@@ -10,7 +10,7 @@ let draw view (drawable : Gdk.cairo) metrics approx_char_width hadjust y0 bounds
     | `Delim x -> x, Preferences.editor_tag_color_name Text_tag.Name.matching_delim, 2
   in
   match buffer#get_iter_at_mark_opt (`MARK start) with
-  | Some start_iter ->
+  | Some start_iter when not (start_iter#has_tag (Text_tag.main.Text_tag.fold_invisible))->
       begin
         match buffer#get_iter_at_mark_opt (`MARK stop) with
         | Some stop_iter when start_iter#compare stop_iter < 0 ->

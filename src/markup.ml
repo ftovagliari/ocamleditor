@@ -52,7 +52,7 @@ let icon_of_node { Merlin_t.ol_kind; ol_flavor; _ } =
   let priv = sprintf
       "%s<sub><span color='%s'>\u{2005}%s</span></sub>"
       Icon_set.outline_method
-      (Preferences.editor_tag_color "lident" |> ColorOps.name_of_gdk)
+      (?? { Settings_t.light = "#B8860C"; dark = "#B59410" })
       Icon_set.outline_private
   in
   match ol_flavor with

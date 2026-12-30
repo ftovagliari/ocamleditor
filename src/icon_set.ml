@@ -95,7 +95,7 @@ let outline_abstract = "" (**  *)
 
 let outline_function = "󰡱" (** 󰡱 *)
 
-let outline_private = "" (**  *)
+let outline_private = "" (**  *)
 
 let outline_method = "\u{ea8c}" (**  *)
 

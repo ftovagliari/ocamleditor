@@ -30,6 +30,7 @@ let mk_polygon n r =
   end
 
 let dot = mk_polygon 4 2.3 |> Array.to_list
+let font_desc = ref (Pango.Font.from_string "OCamlEditor 10")
 
 (** Module for working with text regions defined by [GText.iter] pairs.
 
@@ -128,7 +129,7 @@ class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing 
 
     val begin_expand = new begin_expand()
     val toggled = new toggled()
-    val mutable contains_mark_occurrence = false
+    val mutable contains_mark_occurrence : (int * int * string) option = None
 
     initializer
       incr counter;
@@ -555,10 +556,13 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
               let y = y - y0 + 1 + view#pixels_above_lines in
               let height = height - 4 - view#pixels_above_lines in (* do not overlap current line border *)
               let width = height * 8 / 5 in
-              if expander#contains_mark_occurrence then begin
-                set_foreground drawable color_occurrences;
-                rectangle drawable ~x ~y ~filled:true ~width ~height ();
-                set_foreground drawable color_expander;
+              begin
+                match expander#contains_mark_occurrence with
+                | None -> ()
+                | _ ->
+                    set_foreground drawable color_occurrences;
+                    rectangle drawable ~x ~y ~filled:true ~width ~height ();
+                    set_foreground drawable color_expander;
               end;
               rectangle drawable ~x ~y ~filled:false ~width ~height ();
               let h3 = height / 3 in
@@ -575,24 +579,51 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
       match view#get_window `TEXT with
       | Some window ->
           let drawable = Gdk.Cairo.create window in
-          set_line_attributes drawable ~width:2 ~style:`ON_OFF_DASH ();
+          set_line_attributes drawable ~width:1 ~style:`ON_OFF_DASH ();
           set_foreground drawable color_expander;
           let vrect = view#visible_rect in
           let y0 = Gdk.Rectangle.y vrect in
           let width = Gdk.Rectangle.width vrect in
+          let p = 3 in
+          let p2 = 2 * p in
+
+          let format_fold_counts ref_count word_count =
+            match ref_count, word_count with
+            | 0, 0 -> ""
+            | r, 0 -> Printf.sprintf "%d ref" r
+            | 0, w -> Printf.sprintf "%d match" w
+            | r, w when r = w -> Printf.sprintf "%d ref" r
+            | r, w -> Printf.sprintf "%d ref · %d match" r w
+          in
           expanders
           |> List.iter begin fun expander ->
             if expander#is_collapsed && expander#is_visible then
               let start = expander#body in
               let y, height = view#get_line_yrange start in
-              let x, _ = view#buffer_to_window_coords ~tag:`TEXT ~x:width ~y in
               let y = y + height - y0 + 1 + view#pixels_above_lines in
-              if expander#contains_mark_occurrence then begin
-                set_foreground drawable color_occurrences;
-                rectangle drawable ~x:0 ~y:(y - 4) ~filled:true ~width ~height:8 ();
-                set_foreground drawable color_expander;
-              end;
-              line drawable 0 y x y;
+              line drawable 0 y width y;
+              match expander#contains_mark_occurrence with
+              | Some (word_count, ref_count, str) when word_count > 0 || ref_count > 0 ->
+                  set_line_attributes drawable ~width:1 ~style:`SOLID ();
+                  set_foreground_a drawable color_occurrences 0.65;
+                  let layout = Cairo_pango.create_layout drawable in
+                  Pango.Layout.set_font_description layout !font_desc;
+                  Pango.Layout.set_text layout (format_fold_counts ref_count word_count);
+                  let w, h = Pango.Layout.get_pixel_size layout in
+                  let w = w + p2 in
+                  let h = h + p2 in
+                  let x = width - w - 30 in
+                  let y = y - h - p in
+                  rectangle drawable ~x ~y ~filled:true ~width:w ~height:h ();
+                  if ref_count > 0 then begin
+                    set_foreground drawable (?? Oe_config.ref_border_color);
+                    rectangle drawable ~x ~y ~filled:false ~width:w ~height:h ();
+                  end;
+                  Cairo.move_to drawable (float (x + p)) (float (y + p));
+                  set_foreground drawable color_expander;
+                  Cairo_pango.show_layout drawable layout;
+                  set_line_attributes drawable ~width:1 ~style:`ON_OFF_DASH ();
+              | _ -> ()
           end;
           false
       | _ -> false
@@ -647,10 +678,14 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
 
     initializer
       self#set_is_visible Preferences.preferences#get.Settings_j.editor_code_folding_enabled;
-      let sig_pref =
-        Preferences.preferences#connect#changed ~callback:(fun pref ->
-            self#configure pref.Settings_j.editor_code_folding_enabled)
+      let set_pref pref =
+        self#configure pref.Settings_j.editor_code_folding_enabled;
+        let font = Pango.Font.from_string pref.Settings_j.editor_completion_font in
+        Pango.Font.set_size font (max Pango.scale (Pango.Font.get_size font - 3 * Pango.scale));
+        font_desc := font
       in
+      set_pref Preferences.preferences#get;
+      let sig_pref = Preferences.preferences#connect#changed ~callback:set_pref in
       view#misc#connect#destroy ~callback:(fun () -> Preferences.preferences#connect#disconnect sig_pref) |> ignore;
       self#connect#expander_toggled ~callback:(fun _ -> is_refresh_pending#set true) |> ignore;
       outline#connect#changes ~callback:begin fun _ ->
@@ -708,13 +743,34 @@ let init_page (page : Editor_page.page) =
         (* Highlight expanders that contain marked occurrences *)
         page#mark_occurrences_manager#connect#mark_set ~callback:begin fun () ->
           margin#iter_expanders begin fun exp ->
-            exp#set_contains_mark_occurrence false;
-            if not exp#is_expanded then begin
-              if page#mark_occurrences_manager#words
-                |> List.exists (fun (m1, _) ->
-                    exp#body_contains (page#buffer#get_iter_at_mark m1))
-              then exp#set_contains_mark_occurrence true;
-            end
+            exp#set_contains_mark_occurrence None;
+            if not exp#is_expanded then
+              exp#set_contains_mark_occurrence
+                begin
+                  let wc, word =
+                    let marks =
+                      page#mark_occurrences_manager#words
+                      |> List.filter (fun (m1, _) -> exp#body_contains (page#buffer#get_iter_at_mark m1))
+                    in
+                    match marks with
+                    | [] -> 0, ""
+                    | (m1, m2) :: _ ->
+                        List.length marks,
+                        page#buffer#get_text
+                          ~start:(page#buffer#get_iter_at_mark m1)
+                          ~stop:(page#buffer#get_iter_at_mark m2) ()
+                  in
+                  let rc =
+                    let marks =
+                      page#mark_occurrences_manager#refs
+                      |> List.filter (fun (m1, _) -> exp#body_contains (page#buffer#get_iter_at_mark m1))
+                    in
+                    match marks with
+                    | [] -> 0
+                    | _ :: _ -> List.length marks
+                  in
+                  Some (wc, rc, word)
+                end
           end
         end |> ignore;
         (* Remove highlights from all expanders when there are no marked occurrences *)
