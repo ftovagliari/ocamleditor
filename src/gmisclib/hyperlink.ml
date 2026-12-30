@@ -67,15 +67,20 @@ and hyperlink ~(view : GText.view) ?(use_ctrl_key=true) ?(hover_color="#FF0000")
             Gaux.may (view#get_window `TEXT) ~f:(fun w -> Gdk.Window.set_cursor w (Gdk.Cursor.create `HAND2));
       end
 
-    method private remove_hover () =
-      Gaux.may (view#get_window `TEXT) ~f:(fun w -> Gdk.Window.set_cursor w (Gdk.Cursor.create `XTERM));
-      Gaux.may current_hover ~f:(fun (start, stop) -> buffer#remove_tag tag ~start ~stop);
-      current_hover <- None;
-      remove_hover#call();
+    method private remove_hover ?(all=false) () =
+      if all || current_hover <> None then begin
+        Gaux.may (view#get_window `TEXT) ~f:(fun w -> Gdk.Window.set_cursor w (Gdk.Cursor.create `XTERM));
+        if all then
+          buffer#remove_tag tag ~start:buffer#start_iter ~stop:buffer#end_iter
+        else
+          Gaux.may current_hover ~f:(fun (start, stop) -> buffer#remove_tag tag ~start ~stop);
+        current_hover <- None;
+        remove_hover#call();
+      end
 
     method enable () =
       ignore(view#event#connect#after#motion_notify ~callback:begin fun ev ->
-          if not_use_ctrl_key || GdkEvent.Motion.state ev = 4 then begin
+          if not_use_ctrl_key || (GdkEvent.Motion.state ev land 4 <> 0) then begin
             let x = int_of_float (GdkEvent.Motion.x ev) in
             let y = int_of_float (GdkEvent.Motion.y ev) in
             self#apply_hover ~x ~y;
@@ -86,9 +91,19 @@ and hyperlink ~(view : GText.view) ?(use_ctrl_key=true) ?(hover_color="#FF0000")
           self#remove_hover ();
           false
         end);
+      ignore(view#event#connect#after#focus_out ~callback:begin fun _ev ->
+          self#remove_hover ();
+          false
+        end);
+      ignore(view#event#connect#after#scroll ~callback:begin fun _ev ->
+          self#remove_hover ();
+          false
+        end);
+      ignore(view#misc#connect#after#unmap ~callback:begin fun () ->
+          self#remove_hover ()
+        end);
       ignore(view#buffer#connect#changed ~callback:begin fun () ->
-          Gaux.may (view#get_window `TEXT) ~f:(fun w -> Gdk.Window.set_cursor w (Gdk.Cursor.create `XTERM));
-          current_hover <- None;
+          if current_hover <> None then self#remove_hover ~all:true ()
         end);
       let button_event_callback ev =
         let x = int_of_float (GdkEvent.Button.x ev) in
@@ -99,8 +114,8 @@ and hyperlink ~(view : GText.view) ?(use_ctrl_key=true) ?(hover_color="#FF0000")
       in
       if use_ctrl_key then begin
         ignore(view#event#connect#button_press ~callback:begin fun ev ->
-            if GdkEvent.Button.button ev = 1 && GdkEvent.Button.state ev = 4
-            then (button_event_callback ev; true) else false
+            if GdkEvent.Button.button ev = 1 && (GdkEvent.Button.state ev land 4 <> 0)
+            then (self#remove_hover (); button_event_callback ev; true) else false
           end);
         ignore(view#event#connect#after#key_press ~callback:begin fun ev ->
             let key = GdkEvent.Key.keyval ev in
@@ -120,7 +135,7 @@ and hyperlink ~(view : GText.view) ?(use_ctrl_key=true) ?(hover_color="#FF0000")
           end);
       end else begin
         ignore(view#event#connect#button_release ~callback:begin fun ev ->
-            if GdkEvent.Button.button ev = 1 then (button_event_callback ev);
+            if GdkEvent.Button.button ev = 1 then (self#remove_hover (); button_event_callback ev);
             false
           end);
       end
