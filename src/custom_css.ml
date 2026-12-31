@@ -49,9 +49,15 @@ let apply () =
           margin: 1px 5px 1px 5px;
         }
 
-        .search-results-toolbar * {
+        .search-results-toolbar label {
           padding: 0px;
           margin: 0px;
+        }
+        .search-results-toolbar button {
+          padding: 0px;
+          margin: 0px 1px 0px 1px;
+          min-width: 30px;
+          min-height: 24px;
         }
         .search-results-toolbar separator { margin: 0px 5px 0px 5px; }
 

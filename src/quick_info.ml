@@ -27,6 +27,7 @@ class type page = object
   method ocaml_view : Ocaml_text.view
   method project : Prj.t
   method goto_location : from:GText.iter -> string -> int -> int -> unit
+  method find_definition_references : iter:GText.iter -> unit
 end
 
 type t = {
@@ -47,6 +48,7 @@ type hover = {
   typexpr_label : GMisc.label;
   vars_label : GMisc.label;
   doc_label : GMisc.label;
+  refs_label : GMisc.label;
   mutable last_pos : (int * int);
   mutable range : (GText.view * Gtk.text_mark * Gtk.text_mark) option;
   mutable is_pointer_over : bool;
@@ -245,19 +247,24 @@ let setup_hover () =
   let _ = GMisc.separator `HORIZONTAL ~packing:(vbox#pack ~expand:false) () in
   let doc_label =
     GMisc.label ~xpad:0 ~ypad:0 ~xalign:0.0 ~yalign:0.0 ~line_wrap:true ~packing:(vbox#pack ~expand:false) () in
+  let _ = GMisc.separator `HORIZONTAL ~packing:(vbox#pack ~expand:false) ~show:false () in
+  let refs_label =
+    GMisc.label ~xpad:0 ~ypad:0 ~xalign:0.0 ~yalign:0.0 ~line_wrap:true ~packing:(vbox#pack ~expand:false) ~show:false () in
   typexpr_label#set_use_markup true;
   fullname_label#set_use_markup true;
   vars_label#set_use_markup true;
   doc_label#set_use_markup true;
+  refs_label#set_use_markup true;
   let open Preferences in
   let open Settings_j in
   doc_label#misc#modify_font_by_name preferences#get.editor_completion_font;
   vars_label#misc#modify_font_by_name preferences#get.editor_completion_font;
   typexpr_label#misc#modify_font_by_name preferences#get.editor_completion_font;
   fullname_label#misc#modify_font_by_name preferences#get.editor_base_font;
+  refs_label#misc#modify_font_by_name preferences#get.editor_completion_font;
   let hov =
     {
-      window; fullname_label; typexpr_label; vars_label; doc_label;
+      window; fullname_label; typexpr_label; vars_label; doc_label; refs_label;
       range = None; last_pos = (0, 0); effect_timer = None;
       is_pointer_over = false; is_pinned = false; has_scroll = false;
       iter = None; page = None; is_visible
@@ -302,6 +309,15 @@ let setup_hover () =
       true
     end else false
   in
+  let activate_refs_link _uri =
+    begin match hov.page, hov.iter with
+    | Some page, Some iter ->
+        page#find_definition_references ~iter;
+        dismiss () |> ignore;
+    | _ -> ()
+    end;
+    true
+  in
   let connect_type_link label =
     GtkSignal.connect ~sgn:type_link_signal ~callback:(activate_type_link label)
       (GtkMiscProps.Label.cast label#as_widget)
@@ -309,6 +325,9 @@ let setup_hover () =
   in
   connect_type_link typexpr_label;
   connect_type_link vars_label;
+  GtkSignal.connect ~sgn:type_link_signal ~callback:activate_refs_link
+    (GtkMiscProps.Label.cast refs_label#as_widget)
+  |> ignore;
   window#event#connect#enter_notify ~callback:begin fun _ ->
     hov.is_pointer_over <- true;
     (*Log.println `DEBUG "ENTER %d\n%!" wininfo.index;*)
@@ -495,6 +514,12 @@ let merlin_doc qi position k =
     | Merlin.Failure msg | Merlin.Error msg -> ()
     end
 
+let merlin_refs (qi : t) iter k =
+  let@ file = qi.page#file in
+  let text = qi.view#obuffer#get_text () in
+  Definition.references ~filename:file#filename ~text ~iter
+  |> Async.start_with_continuation ~name:__FUNCTION__ k
+
 let ocp_index_fullname qi start stop k =
   let ident = qi.view#obuffer#get_text ~start ~stop () in
   let@ file = qi.page#file in
@@ -541,7 +566,15 @@ let collect_info qi (iter : GText.iter) ~continue_with =
           hover.doc_label#misc#hide();
           cont start stop
         end;
-      end;
+        hover.refs_label#misc#hide();
+        merlin_refs qi iter begin fun refs ->
+          let length = List.length refs in
+          if length > 0 then begin
+            hover.refs_label#misc#show();
+            ksprintf hover.refs_label#set_label "<a href=''><span underline='none'>%d reference%s</span></a>" length (if length > 1 then "s" else "")
+          end
+        end
+      end
     end
   end
 

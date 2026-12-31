@@ -128,16 +128,16 @@ let create_search_results_pane ~icon ~editor ~page =
   widget, mark, label
 
 (** find_definition_references *)
-let find_definition_references editor =
+let find_definition_references ?iter editor =
   editor#with_current_page begin fun page ->
     let widget, mark, label = create_search_results_pane ~icon:Icon_set.find_references ~editor ~page in
     widget#set_title "TITLE";
     widget#connect#search_started ~callback:begin fun () ->
       let filename : string = page#get_filename in
       let buffer : Ocaml_text.buffer = page#buffer in
-      let iter = buffer#get_iter `INSERT in
+      let iter = match iter with Some it -> it | None -> buffer#get_iter `INSERT in
       let text = buffer#get_text () in
-      let wstart, wstop = buffer#select_word ~pat:Ocaml_word_bound.regexp ~select:false () in
+      let wstart, wstop = buffer#select_word ~iter ~pat:Ocaml_word_bound.regexp ~select:false () in
       let ident = buffer#get_text ~start:wstart ~stop:wstop () in
       let open Merlin_j in
       let def_range =

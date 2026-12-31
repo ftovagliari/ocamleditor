@@ -123,6 +123,7 @@ class widget
     val mutable n_rows = 0
 
     initializer
+      toolbar#misc#style_context#add_class "search-results-toolbar";
       ignore (button_detach#connect#clicked ~callback:(fun () -> self#detach button_detach));
       ignore (self#connect_detach#detached ~callback:begin fun _ ->
           Gaux.may (preview#get_window `TEXT) ~f:(fun w -> Gdk.Window.set_cursor w (Gdk.Cursor.create `ARROW))
