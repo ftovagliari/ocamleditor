@@ -13,9 +13,9 @@ authors: ["OCamlEditor developers"]
 maintainer: ["OCamlEditor developers"]
 
 license: "LGPL-3.0-only"
-homepage: "https://github.com/ocamleditor/ocamleditor"
-bug-reports: "https://github.com/ocamleditor/ocamleditor/issues"
-dev-repo: "git+https://github.com/ocamleditor/ocamleditor.git"
+homepage: "https://github.com/ftovagliari/ocamleditor"
+bug-reports: "https://github.com/ftovagliari/ocamleditor/issues"
+dev-repo: "git+https://github.com/ftovagliari/ocamleditor.git"
 
 build: [["ocaml" "build.ml" "ocamleditor"]]
 install: [["ocaml" "tools/install.ml" "-prefix" prefix]]
@@ -38,5 +38,5 @@ depends: [
 ]
 
 pin-depends: [
-  ["lablgtk3.3.1.5" "git+https://github.com/ftovagliari/lablgtk.git#develop"]
+  ["lablgtk3.3.1.5" "git+https://github.com/ftovagliari/lablgtk.git#9500d9bc31c339407cfc694614e15aa95b4d9436"]
 ]
