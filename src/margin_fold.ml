@@ -306,7 +306,7 @@ class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing 
         hide ~start:self#body#forward_line ~stop:self#foot;
         cont()
       end;
-      if Oe_config.code_folding_style = `ELLIPSIS then
+      if Preferences.preferences#get.Settings_j.editor_code_folding_style = `ELLIPSIS then
         buffer#apply_tag tag_highlight ~start:self#head ~stop:self#head#forward_to_line_end;
 
     method private show_region ?(segments=[self#body#forward_line, self#foot]) ?(transition=true) ?(cont=ignore) () =
@@ -331,6 +331,12 @@ class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing 
         cont()
       end;
       buffer#remove_tag tag_highlight ~start:self#head ~stop:self#head#forward_to_line_end;
+
+    method update_highlight () =
+      if self#is_collapsed && Preferences.preferences#get.Settings_j.editor_code_folding_style = `ELLIPSIS then
+        buffer#apply_tag tag_highlight ~start:self#head ~stop:self#head#forward_to_line_end
+      else
+        buffer#remove_tag tag_highlight ~start:self#head ~stop:self#head#forward_to_line_end
 
     method show (top : int) (left : int) (height : int) =
       let y_line, line_h = view#get_line_yrange self#head in
@@ -367,9 +373,12 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
   let size = if is_debug then 30 else 18 in
   let spacing = 5 in
   let buffer = view#obuffer in
-  let color_expander =
+  let color_expander_of_style style =
     Preferences.editor_tag_color_name
-      (match Oe_config.code_folding_style with `LINE -> "lident" | `ELLIPSIS -> "comment") in
+      (match style with `LINE -> "lident" | `ELLIPSIS -> "comment")
+  in
+  let color_expander =
+    ref (color_expander_of_style Preferences.preferences#get.Settings_j.editor_code_folding_style) in
   let color_occurrences = `NAME ?? (Preferences.preferences#get.Settings_j.editor_mark_occurrences_bg_color) in
   let tag_highlight = Text_tag.main.fold_highlight in
   let tag_invisible = Text_tag.main.fold_invisible in
@@ -542,7 +551,7 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
       | Some window ->
           let drawable = Gdk.Cairo.create window in
           set_line_attributes drawable ~width:1 ~style:`SOLID ();
-          set_foreground drawable color_expander;
+          set_foreground drawable !color_expander;
           let vrect = view#visible_rect in
           let y0 = Gdk.Rectangle.y vrect in
           expanders
@@ -558,11 +567,11 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
               let width = height * 8 / 5 in
               begin
                 match expander#contains_mark_occurrence with
-                | None -> ()
-                | _ ->
+                | Some (word_count, ref_count, _) when word_count > 0 || ref_count > 0 ->
                     set_foreground drawable color_occurrences;
                     rectangle drawable ~x ~y ~filled:true ~width ~height ();
-                    set_foreground drawable color_expander;
+                    set_foreground drawable !color_expander;
+                | _ -> ()
               end;
               rectangle drawable ~x ~y ~filled:false ~width ~height ();
               let h3 = height / 3 in
@@ -575,25 +584,24 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
           false
       | _ -> false
 
-    method draw_fold _ =
+    method draw_fold_line _ =
       match view#get_window `TEXT with
       | Some window ->
           let drawable = Gdk.Cairo.create window in
           set_line_attributes drawable ~width:1 ~style:`ON_OFF_DASH ();
-          set_foreground drawable color_expander;
+          set_foreground drawable !color_expander;
           let vrect = view#visible_rect in
           let y0 = Gdk.Rectangle.y vrect in
           let width = Gdk.Rectangle.width vrect in
           let p = 3 in
           let p2 = 2 * p in
-
-          let format_fold_counts ref_count word_count =
+          let format_fold_counts matched_str ref_count word_count =
             match ref_count, word_count with
             | 0, 0 -> ""
-            | r, 0 -> Printf.sprintf "%d ref" r
-            | 0, w -> Printf.sprintf "%d match" w
-            | r, w when r = w -> Printf.sprintf "%d ref" r
-            | r, w -> Printf.sprintf "%d ref · %d match" r w
+            | r, 0 -> Printf.sprintf "%d  ref" r
+            | 0, w -> Printf.sprintf "%s  %d" matched_str w
+            | r, w when r = w -> Printf.sprintf "%d  ref" r
+            | r, w -> Printf.sprintf "%s  %d  ·  %d  ref" matched_str w r
           in
           expanders
           |> List.iter begin fun expander ->
@@ -603,12 +611,12 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
               let y = y + height - y0 + 1 + view#pixels_above_lines in
               line drawable 0 y width y;
               match expander#contains_mark_occurrence with
-              | Some (word_count, ref_count, str) when word_count > 0 || ref_count > 0 ->
+              | Some (word_count, ref_count, matched_str) when word_count > 0 || ref_count > 0 ->
                   set_line_attributes drawable ~width:1 ~style:`SOLID ();
                   set_foreground_a drawable color_occurrences 0.65;
                   let layout = Cairo_pango.create_layout drawable in
                   Pango.Layout.set_font_description layout !font_desc;
-                  Pango.Layout.set_text layout (format_fold_counts ref_count word_count);
+                  Pango.Layout.set_text layout (format_fold_counts matched_str ref_count word_count);
                   let w, h = Pango.Layout.get_pixel_size layout in
                   let w = w + p2 in
                   let h = h + p2 in
@@ -620,7 +628,7 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
                     rectangle drawable ~x ~y ~filled:false ~width:w ~height:h ();
                   end;
                   Cairo.move_to drawable (float (x + p)) (float (y + p));
-                  set_foreground drawable color_expander;
+                  set_foreground drawable !color_expander;
                   Cairo_pango.show_layout drawable layout;
                   set_line_attributes drawable ~width:1 ~style:`ON_OFF_DASH ();
               | _ -> ()
@@ -634,7 +642,12 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
       expanders |> List.find_opt (fun exp -> exp#contains iter)
 
     method private connect_signals () =
-      let callback = match Oe_config.code_folding_style with `LINE -> self#draw_fold | `ELLIPSIS -> self#draw_ellipsis in
+      self#disconnect_signals ();
+      let callback =
+        match Preferences.preferences#get.Settings_j.editor_code_folding_style with
+        | `LINE -> self#draw_fold_line
+        | `ELLIPSIS -> self#draw_ellipsis
+      in
       signals <- [
         `VIEW (view#misc#connect#after#draw ~callback);
         `BUFFER (buffer#connect#mark_set ~callback:begin fun _ mark ->
@@ -679,9 +692,14 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager
     initializer
       self#set_is_visible Preferences.preferences#get.Settings_j.editor_code_folding_enabled;
       let set_pref pref =
+        color_expander := color_expander_of_style pref.Settings_j.editor_code_folding_style;
         self#configure pref.Settings_j.editor_code_folding_enabled;
+        if pref.Settings_j.editor_code_folding_enabled then begin
+          expanders |> List.iter (fun exp -> exp#update_highlight ());
+          GtkBase.Widget.queue_draw view#as_widget;
+        end;
         let font = Pango.Font.from_string pref.Settings_j.editor_completion_font in
-        Pango.Font.set_size font (max Pango.scale (Pango.Font.get_size font - 3 * Pango.scale));
+        Pango.Font.set_size font (max Pango.scale (Pango.Font.get_size font - 2 * Pango.scale));
         font_desc := font
       in
       set_pref Preferences.preferences#get;

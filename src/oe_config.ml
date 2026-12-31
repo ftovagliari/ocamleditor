@@ -65,7 +65,6 @@ let code_folding_highlight_color         = { light = "#e1eded"; dark = "#202530"
 let code_folding_tag_invisible_name      = "fold-invisible"
 let code_folding_tag_highlight_name      = "fold-highlight"
 let code_folding_expander_color          = `NAME "#ff0000"
-let code_folding_style                   = (`LINE : [ `ELLIPSIS | `LINE ])
 
 let overview_ruler_size                  = 30
 let gutter_diff_bar_instead_of_triangle  = false
