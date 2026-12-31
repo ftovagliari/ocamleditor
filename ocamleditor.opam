@@ -1,5 +1,8 @@
 opam-version: "2.0"
 
+name: "ocamleditor"
+version: "3.0.1"
+
 synopsis:
   "OCamlEditor is a GTK+ source code editor and build tool for OCaml"
 description:
@@ -18,18 +21,22 @@ build: [["ocaml" "build.ml" "ocamleditor"]]
 install: [["ocaml" "tools/install.ml" "-prefix" prefix]]
 
 depends: [
-  "ocaml" {= "5.3.0"}
-  "odoc"
-  "ocamlfind" {>= "1.4.0"}
-  "lablgtk" {>= "2.18.0"}
-  "ocp-indent" { >= "1.8.0" }
-  "ocp-index" { >= "1.3.6" }
+  "ocaml" {>= "5.4.0" & <= "5.5.2"}
+  "odoc-parser"
+  "ocamlfind"
+  "lablgtk3"
+  "cairo2"
+  "ocp-indent"
+  "ocp-index"
   "xml-light" {>= "2.5"}
-  "yojson" {>= "2.1"}
-  "atdgen" {>= "2.12"}
-  "ocamldiff" {>= "1.2"}
-  "merlin" {>= "5.5"}
+  "yojson"
+  "atdgen"
+  "merlin"
   "inotify"
   "ocurl"
+  "ppx_deriving"
 ]
 
+pin-depends: [
+  ["lablgtk3.3.1.5" "git+https://github.com/ftovagliari/lablgtk.git#develop"]
+]

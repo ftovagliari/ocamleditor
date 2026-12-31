@@ -9,75 +9,6 @@ let multi_space = regexp "\\( \\( +\\)\\)\\|(\\*\\*\\(\\*+\\)\\|(\\*\\* \\|(\\* 
 
 let _ = Lexer.init()
 
-let tags, colors =
-  let tags, colors =
-    Preferences.preferences#get.editor_tags
-    |> List.map (fun (t : Settings_t.editor_tag) -> t.name, t)
-    |> List.split
-  in ref tags, ref colors
-
-(* Initialization *)
-let init_tags ?(tags=(!tags)) ?(colors=(!colors))
-    ?(ocamldoc_paragraph_enabled=Oe_config.ocamldoc_paragraph_bgcolor_enabled)
-    ?(ocamldoc_paragraph_bgcolor_1=(Preferences.preferences#get.editor_ocamldoc_paragraph_bgcolor_1))
-    ?(ocamldoc_paragraph_bgcolor_2=(Preferences.preferences#get.editor_ocamldoc_paragraph_bgcolor_2))
-    (tb : #GText.buffer) =
-  let table = new GText.tag_table tb#tag_table in
-  let to_gdk_color x = GDraw.color (`NAME ?? x) in
-  List.iter2
-    begin fun tagname (tagprop : Settings_t.editor_tag) ->
-      if tagname <> "highlight_current_line" then begin
-        begin
-          match table#lookup tagname with
-          | None -> ()
-          | Some t -> table#remove t
-        end;
-        let fg_color = `FOREGROUND_GDK (to_gdk_color tagprop.color) in
-        let properties = [
-          Some fg_color;
-          (match tagprop.scale with 1.0 -> None | _ -> Some (`SCALE (`CUSTOM tagprop.scale)));
-          (match tagprop.style with `NORMAL -> None | _ -> Some (`STYLE `ITALIC));
-          (match tagprop.underline with `NONE -> None | _ -> Some (`UNDERLINE `SINGLE));
-          (if tagprop.weight > 0 then Some (`WEIGHT (`CUSTOM tagprop.weight)) else None)
-        ] |> List.filter_map Fun.id in
-        let properties = if tagprop.bg_default then properties else (`BACKGROUND_GDK (to_gdk_color tagprop.bg_color)) :: properties in
-        let tag = tb#create_tag ~name:tagname properties in
-        if tagname = "ocamldoc" then begin
-          if ocamldoc_paragraph_enabled then begin
-
-            ?? ocamldoc_paragraph_bgcolor_2
-            |> Gaux.may ~f:(fun c -> Gmisclib.Util.set_tag_paragraph_background tag c);
-
-            (*            Gaux.may ocamldoc_paragraph_bgcolor_2 ~f:begin fun bg2 ->
-                          Gmisclib.Util.set_tag_paragraph_background tag (?? bg2);
-                          end;*)
-          end;
-          Gaux.may (table#lookup "ocamldoc-paragraph") ~f:table#remove;
-          let properties = [
-            Some fg_color;
-            (if tagprop.weight > 0 then Some (`WEIGHT (`CUSTOM tagprop.weight)) else None);
-            (match tagprop.scale with 1.0 -> None | _ -> Some (`SCALE (`CUSTOM tagprop.scale)));
-            (match tagprop.style with `NORMAL -> None | _ -> Some (`STYLE `ITALIC));
-            (match tagprop.underline with `NONE -> None | _ -> Some (`UNDERLINE `SINGLE));
-            Some (`PIXELS_BELOW_LINES 1);
-            Some (`PIXELS_ABOVE_LINES 1)
-          ] |> List.filter_map (fun x -> x) in
-          let tag = tb#create_tag ~name:"ocamldoc-paragraph" properties in
-          if ocamldoc_paragraph_enabled then begin
-            ?? ocamldoc_paragraph_bgcolor_1
-            |> Gaux.may ~f:(fun c -> Gmisclib.Util.set_tag_paragraph_background tag c);
-
-            (*            Gaux.may ocamldoc_paragraph_bgcolor_1 ~f:begin fun bg1 ->
-                          Gmisclib.Util.set_tag_paragraph_background tag (?? bg1);
-                          end*)
-          end
-        end
-      end
-    end tags colors;
-  (* Give the unused warning tag the highest priority *)
-  table#lookup Oe_config.warning_unused_tag_name
-  |> Option.iter (fun t -> GtkText.Tag.set_priority t (table#size - 1))
-
 (* Line_offset *)
 let line_starts s =
   let len = String.length s in
@@ -89,23 +20,27 @@ let line_starts s =
   in
   next_line ~accu:[0] 0
 
-let rec line_offset ~lines pos =
-  match lines with [] -> invalid_arg "Lexical.line_offset"
-                 | last :: prev ->
-                     if pos >= last then (List.length prev, pos - last)
-                     else line_offset ~lines:prev pos
+(** [pos_to_line_col ~lines pos] computes the tuple [(line_index, column_offset)] for the
+    given character position [pos], based on the list of line-start character
+    positions [lines], sorted in descending order.
+    Raises [Invalid_argument] if [lines] is empty. *)
+let rec pos_to_line_col ~lines pos =
+  match lines with
+  | [] -> invalid_arg __FUNCTION__
+  | last :: prev ->
+      if pos >= last then (List.length prev, pos - last)
+      else pos_to_line_col ~lines:prev pos
 
-let tpos ~(start : GText.iter) ~lines pos =
-  let l, c = line_offset ~lines pos in
-  let result =
-    if l = 0 then begin
-      let li = start#line_index in
-      let result = start#set_line_index (c + li) in
-      result
-    end else
-      (start#forward_lines l)#set_line_index c
-  in
-  result
+(** [move_iter_to_pos ~start ~lines pos] moves the text iterator [start] to the target character
+    position [pos] based on the line offsets [lines], which is a list of line-start
+    character positions, sorted in descending order. *)
+let move_iter_to_pos ~(start : GText.iter) ~lines pos =
+  let l, c = pos_to_line_col ~lines pos in
+  if l = 0 then begin
+    let li = start#line_index in
+    start#set_line_index (c + li)
+  end else
+    (start#forward_lines l)#set_line_index c
 
 let tag_lident = function
   | _, METHOD, _, _ | _, PRIVATE, _, _ -> "method_name_def"
@@ -113,44 +48,47 @@ let tag_lident = function
   | "define", _, _, _  -> "name_def"
   | _ -> "lident"
 
-(* Tagging *)
 
-let tag ?start ?stop (tb : GText.buffer) =
-  let start = Gaux.default tb#start_iter ~opt:start
-  and stop = Gaux.default tb#end_iter ~opt:stop in
+let [@inline] use_custom lexeme = lexeme = "failwith" || lexeme = "raise" || lexeme = "invalid_arg"
+
+let tag ?start ?stop ?(tags=Text_tag.main) (buffer : GText.buffer) =
+  let start = Gaux.default buffer#start_iter ~opt:start
+  and stop = Gaux.default buffer#end_iter ~opt:stop in
   (* Se start e stop sono all'interno di commenti allora prendo come start e stop
      l'inizio del primo commento e la fine del secondo. *)
-  let global_comments = Comments.scan (tb#get_text ()) in
-  let start = match Comments.enclosing global_comments start#offset with
-    | None -> start
-    | Some (x, _) -> tb#get_iter_at_char x in
-  let stop = match Comments.enclosing global_comments stop#offset with
-    | None -> stop
-    | Some (_, y) -> tb#get_iter_at_char y in
+  let global_comments = Comment.scan_positions (buffer#get_text ()) in
+  let start =
+    let ln = start#line + 1 in
+    let cn = start#line_index in
+    match Comment.find_at global_comments ln cn with
+    | Some c -> buffer#get_iter (`LINECHAR (c.start_line - 1, c.start_col))
+    | _ -> start
+  in
+  let stop =
+    let ln = stop#line + 1 in
+    let cn = stop#line_index in
+    match Comment.find_at global_comments ln cn with
+    | Some c -> buffer#get_iter (`LINECHAR (c.stop_line - 1, c.stop_col))
+    | _ -> stop
+  in
   (*  *)
-  let text = tb#get_text ~start ~stop () in
+  let text = buffer#get_text ~start ~stop () in
   let lines = line_starts text in
-  let tpos = tpos ~start ~lines in
-  let buffer = Lexing.from_string text in
-  let comments = Comments.scan_utf8 text in
-  let succ_comments = ref comments in
+  let move_start_to_pos = move_iter_to_pos ~start ~lines in
+  let lexbuf = Lexing.from_string text in
   let last = ref ("", EOF, 0, 0) in
   let last_but_one = ref ("", EOF, 0, 0) in
   let in_record = ref false in
   let in_record_label = ref false in
   let in_annotation = ref false in
-  List.iter begin function
-  | tagname when tagname <> "highlight_current_line" -> tb#remove_tag_by_name tagname ~start ~stop
-  | _ -> ()
-  end !tags;
+  List.iter (fun (n, t) -> buffer#remove_tag_by_name n ~start ~stop) tags.Text_tag.lexical;
   try
     while true do
       try
-        let token = Lexer.token buffer in
-        let lstart = Lexing.lexeme_start buffer in
-        let lstop = Lexing.lexeme_end buffer in
-        let _, succ, start = Comments.partition !succ_comments lstart  in
-        succ_comments := succ;
+        let token = Lexer.token lexbuf in
+        let lstart = Lexing.lexeme_start lexbuf in
+        let lstop = Lexing.lexeme_end lexbuf in
+        let start = lstart in
         let tag =
           match token with
           | AMPERAMPER
@@ -215,7 +153,7 @@ let tag ?start ?stop (tb : GText.buffer) =
           | INFIXOP4 _
           | PREFIXOP _
           | HASH | HASHOP _
-          | BANG | LESS | GREATER
+          | BANG | LESS | GREATER | COLONCOLON | LESSMINUS | COLONEQUAL
             -> "infix"
           | LABEL _
           | OPTLABEL _
@@ -225,8 +163,8 @@ let tag ?start ?stop (tb : GText.buffer) =
           | UIDENT _ | BACKQUOTE -> "uident"
           | LIDENT _ when !in_annotation -> "annotation"
           | LIDENT _ ->
-              let lexeme = Lexing.lexeme buffer in
-              begin match !last with
+              let lexeme = Lexing.lexeme lexbuf in
+              begin match  [@warning "-4"] !last with
               | _, (QUESTION | TILDE), _, _ -> "label"
               | _, BACKQUOTE, _, _ -> "number"
               (* TODO:  *)
@@ -236,17 +174,22 @@ let tag ?start ?stop (tb : GText.buffer) =
               | _, SEMI, _, _ when !in_record -> "record_label"
               | _, DOT, _, _ when !in_record && !in_record_label -> "record_label"
               | _, LPAREN, _, _ ->
-                  (match !last_but_one with
+                  (match [@warning "-4"] !last_but_one with
                    | _, (QUESTION | TILDE), _, _ -> "label"
-                   | _ -> (if lexeme = "failwith" || lexeme = "raise" || lexeme = "invalid_arg" then "custom" else "lident"))
+                   | _ ->
+                       (if use_custom lexeme
+                        then "custom" else (*if lexeme.[0] = '_' then "annotation" else*) "lident"))
+              | (_, DOT, _, _) as last ->
+                  (if use_custom lexeme then "custom" else tag_lident last)
               | last ->
-                  (if lexeme = "failwith" || lexeme = "raise" || lexeme = "invalid_arg" then "custom" else tag_lident last)
+                  (if use_custom lexeme then "custom"
+                   else (*if lexeme.[0] = '_' then "annotation" else*) tag_lident last)
               end
           | COLON ->
-              begin match !last with
+              begin match [@warning "-4"] !last with
                 _, LIDENT _, lstart, lstop ->
                   if lstop = start then
-                    tb#apply_tag_by_name "label" ~start:(tpos lstart) ~stop:(tpos lstop);
+                    buffer#apply_tag_by_name "label" ~start:(move_start_to_pos lstart) ~stop:(move_start_to_pos lstop);
                   ""
               | _ -> ""
               end
@@ -255,9 +198,9 @@ let tag ?start ?stop (tb : GText.buffer) =
           | RBRACE -> in_record := false; in_record_label := false; "symbol"
           | EQUAL when !in_record -> in_record_label := false; "symbol"
           | LPAREN | RPAREN | LBRACKET | BARRBRACKET | LBRACKETLESS | LBRACKETGREATER | GREATERRBRACKET
-          | LBRACELESS | GREATERRBRACE | LBRACKETBAR | LESSMINUS
+          | LBRACELESS | GREATERRBRACE | LBRACKETBAR
           | EQUAL | PLUS | MINUS | STAR | QUOTE | SEMI | SEMISEMI | MINUSGREATER
-          | COMMA | DOT | DOTDOT | COLONCOLON | COLONEQUAL | UNDERSCORE
+          | COMMA | DOT | DOTDOT | UNDERSCORE
           | PLUSDOT | MINUSDOT
           | PLUSEQ | PERCENT
           | COLONGREATER
@@ -274,7 +217,7 @@ let tag ?start ?stop (tb : GText.buffer) =
           | EOF -> raise End_of_file
         in
         if tag <> "" then
-          tb#apply_tag_by_name tag ~start:(tpos start) ~stop:(tpos lstop);
+          buffer#apply_tag_by_name tag ~start:(move_start_to_pos start) ~stop:(move_start_to_pos lstop);
         last_but_one := !last;
         last := (tag, token, start, lstop)
       with Lexer.Error _ -> ()
@@ -282,42 +225,27 @@ let tag ?start ?stop (tb : GText.buffer) =
   with
   | End_of_file ->
       (* comments *)
-      List.iter begin fun (b, e, _, ocamldoc) ->
-        if not ocamldoc then begin
-          let ms = Utils.Search.all multi_space begin fun ~pos ~matched_string:mat ->
-              Utils.Search.Append (pos, pos + String.length mat, mat)
-            end (String.sub text b (e - b)) in
-          let (*b = b and*) e = e - 2 in
-          let tag = "comment" in
-          tb#apply_tag_by_name tag ~start:(tpos b) ~stop:(tpos e);
-          List.iter begin fun (b1, e1, _) ->
-            tb#apply_tag_by_name tag ~start:(tpos (b + b1)) ~stop:(tpos (b + e1))
-          end ms
-        end
-      end (match comments with Comments.Utf8 x -> x | _ -> failwith "Lexical: Comments.Locale");
-      (* ocamldoc and ocamldoc-paragraph *)
-      List.iter begin fun (b, e, ocamldoc) ->
-        if ocamldoc then begin
-          let start = tb#get_iter (`OFFSET b) in
-          let stop = tb#get_iter (`OFFSET e) in
+      let open Comment in
+      global_comments |> List.iter begin fun c ->
+        let start = buffer#get_iter (`LINECHAR (c.start_line - 1, c.start_col)) in
+        let stop = buffer#get_iter (`LINECHAR (c.stop_line - 1, c.stop_col)) in
+        if c.is_odoc then begin
           let tag, start =
             let iter = start#backward_line in
             if iter#ends_line
-            then ("ocamldoc-paragraph", start#set_line_index 0)
-            else ("ocamldoc", start#set_line_index 0) (* start *)
+            then (tags.Text_tag.ocamldoc_paragraph, start#set_line_index 0)
+            else (tags.Text_tag.ocamldoc, start#set_line_index 0) (* start *)
           in
-          tb#apply_tag_by_name tag ~start ~stop;
-        end
-      end (match global_comments with Comments.Locale x -> x | _ -> failwith "Lexical: Comments.Utf8")
+          buffer#apply_tag tag ~start ~stop;
+        end else
+          buffer#apply_tag_by_name Text_tag.Name.comment ~start ~stop;
+      end
   | (Lexer.Error (error, _)) as ex -> ()
   | ex -> (printf "Lexical: %s\n%!" (Printexc.to_string ex))
 
 
 
-
-
-
-
+(*let tag ?(start : GText.iter option) ?(stop : GText.iter option) ?(tags : Text_tag.group option) (tb : GText.buffer) = ()*)
 
 
 

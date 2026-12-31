@@ -24,6 +24,7 @@ open Printf
 open GUtil
 open Utils
 open Preferences
+open Option_syntax
 
 class ['a] toolbar ~(messages : Messages.messages) ~(hmessages : Messages.messages) ~(editor : Editor.editor) () =
   let tool_messages_clicked    = new tool_messages_clicked () in
@@ -31,45 +32,43 @@ class ['a] toolbar ~(messages : Messages.messages) ~(hmessages : Messages.messag
   let toolbar                  = GButton.toolbar ~style:`ICONS () in
   let _                        = toolbar#set_icon_size `MENU in
   let tool_new_file            = GButton.tool_button (*~stock:`NEW*) ~label:"New" () in
-  let _                        = tool_new_file#set_icon_widget (GMisc.image ~pixbuf:(??? Icons.new_file) ())#coerce in
+  let _                        = tool_new_file#set_icon_widget (Gtk_util.label_icon Icon_set.toolbar_new_file)#coerce in
   let tool_open_file           = GButton.tool_button (*~stock:`OPEN*) ~label:"Open" () in
-  let _                        = tool_open_file#set_icon_widget (GMisc.image ~pixbuf:(??? Icons.open_file) ())#coerce in
+  let _                        = tool_open_file#set_icon_widget (Gtk_util.label_icon Icon_set.toolbar_open_file)#coerce in
   let tool_save                = GButton.tool_button ~stock:`SAVE ~homogeneous:false ~label:"Save" () in
-  let tool_save_all            = Gmisclib.Toolbar.menu_tool_button ~homogeneous:false ~toolbar ~label:"Save All" () in
-  let tool_close_file          = GButton.tool_button ~label:"Close" () in
-  let _                        = tool_close_file#set_icon_widget (Icons.create (??? Icons.close_16))#coerce in
+  let tool_save_all            = Split_button.tool_button ~label:(Gtk_util.label_icon Icon_set.toolbar_save_all) ~menu_only:true () in
+  let tool_close_file          = GButton.tool_button ~label:"Close" ~show:false () in
+  let _                        = tool_close_file#set_icon_widget (Gtk_util.label_icon Icon_set.toolbar_close)#coerce in
   let tool_undo                = GButton.tool_button ~label:"Undo" () in
-  let _                        = tool_undo#set_icon_widget (Icons.create (??? Icons.undo_16))#coerce in
+  let _                        = tool_undo#set_icon_widget (Gtk_util.label_icon Icon_set.toolbar_undo)#coerce in
   let tool_redo                = GButton.tool_button ~label:"Redo" () in
-  let _                        = tool_redo#set_icon_widget (Icons.create (??? Icons.redo_16))#coerce in
+  let _                        = tool_redo#set_icon_widget (Gtk_util.label_icon Icon_set.toolbar_redo)#coerce in
   let tool_find_repl           = GButton.tool_button (*~stock:`FIND_AND_REPLACE*) ~label:"Find and Replace" () in
-  let _                        = tool_find_repl#set_icon_widget (GMisc.image  ~pixbuf:(??? Icons.find_replace) ())#coerce in
+  let _                        = tool_find_repl#set_icon_widget (Gtk_util.label_icon Icon_set.toolbar_find_in_buffer)#coerce in
   let tool_item_find_entry     = GButton.tool_item ~homogeneous:false () in
   let tool_find                = GButton.tool_button ~label:"Find" () in
   let tool_messages            = GButton.toggle_tool_button ~active:messages#visible ~label:"Messages" (*~homogeneous:false*) () in
-  let _                        = tool_messages#set_icon_widget (GMisc.image ~pixbuf:(??? Icons.paned_bottom_large) ())#coerce in
+  let _                        = tool_messages#set_icon_widget (Gtk_util.label_icon Icon_set.toolbar_view_messages)#coerce in
   let _                        = tool_messages#set_homogeneous false in
   let tool_hmessages           = GButton.toggle_tool_button ~active:messages#visible ~label:"Messages" (*~homogeneous:false*) () in
-  let _                        = tool_hmessages#set_icon_widget (GMisc.image ~pixbuf:(??? Icons.paned_right) ())#coerce in
+  let _                        = tool_hmessages#set_icon_widget (Gtk_util.label_icon Icon_set.toolbar_view_hmessages)#coerce in
   let tool_messages_sign       = tool_messages#connect#clicked ~callback:(fun () ->
       tool_messages_clicked#call (not messages#visible)) in
   let tool_hmessages_sign      = tool_hmessages#connect#clicked ~callback:(fun () ->
       tool_hmessages_clicked#call (not hmessages#visible)) in
   let tool_eval                = GButton.tool_button ~label:"Toplevel" () in
-  let _                        = tool_eval#set_icon_widget (GMisc.image ~pixbuf:(??? Icons.toplevel) ())#coerce in
-  let tool_clean               = Gmisclib.Toolbar.menu_tool_button ~toolbar ~homogeneous:false () in
+  let _                        = tool_eval#set_icon_widget (Gtk_util.label_icon Icon_set.toolbar_eval_toplevel)#coerce in
+  let tool_clean               = Split_button.tool_button ~label:(Gtk_util.label_icon Icon_set.toolbar_clean) () in
   let tool_targets             = GButton.tool_button ~label:"Targets" () in
   let tool_compile_file        = GButton.tool_button ~label:"Compile File" () in
-  let tool_compile             = Gmisclib.Toolbar.menu_tool_button ~toolbar ~homogeneous:false () in
-  let tool_build               = Gmisclib.Toolbar.menu_tool_button ~toolbar ~homogeneous:false () in
-  let tool_run                 = Gmisclib.Toolbar.menu_tool_button ~toolbar ~homogeneous:false () in
-  let tool_back                = Gmisclib.Toolbar.menu_tool_button ~toolbar ~label:"Previous Location" ~homogeneous:false () in
-  let _                        = tool_back#set_image (GMisc.image ~pixbuf:(??? Icons.go_back) ())#coerce in
-  let tool_forward             = Gmisclib.Toolbar.menu_tool_button ~toolbar ~label:"Next Location" ~homogeneous:false () in
-  let _                        = tool_forward#set_image (GMisc.image ~pixbuf:(??? Icons.go_forward) ())#coerce in
+  let tool_compile             = Split_button.tool_button ~label:(Gtk_util.label_icon Icon_set.toolbar_compile) () in
+  let tool_build               = Split_button.tool_button ~label:(Gtk_util.label_icon Icon_set.toolbar_build) () in
+  let tool_run                 = Split_button.tool_button ~label:(Gtk_util.label_icon ~color:"forestgreen" Icon_set.toolbar_run) () in
+  let tool_back                = Split_button.tool_button ~label:(Gtk_util.label_icon Icon_set.toolbar_back) () in
+  let tool_forward             = Split_button.tool_button ~label:(Gtk_util.label_icon Icon_set.toolbar_forward) () in
   let tool_last_edit_loc       = GButton.tool_button ~label:"Last Edit Location" () in
-  let _                        = tool_last_edit_loc#set_icon_widget (GMisc.image ~pixbuf:(??? Icons.goto_last) ())#coerce in
-  let tool_entry_find          = GEdit.combo_box_entry
+  let _                        = tool_last_edit_loc#set_icon_widget (Gtk_util.label_icon Icon_set.toolbar_last_edit_loc)#coerce in
+  let tool_entry_find          = GEdit.combo_box_entry ~show:false
       ~wrap_width:3
       ~focus_on_click:false
       ~model:Find_text.status.Find_text.h_find.Find_text.model
@@ -110,27 +109,33 @@ class ['a] toolbar ~(messages : Messages.messages) ~(hmessages : Messages.messag
     method tool_hmessages_set_active = tool_hmessages#set_active
 
 
+    method save_all_menu browser split_button =
+      split_button#add_entry (Split_button.Item ("Save All", browser#save_all));
+      editor#pages |> List.iter begin fun page ->
+        if page#view#buffer#modified then
+          split_button#add_entry (Split_button.Item ((Filename.basename page#get_filename), page#save))
+      end |> ignore
+
     method clean_current browser =
       browser#with_current_project (fun project ->
           browser#with_default_target begin fun target ->
             ignore (Task_console.exec ~editor `CLEAN target)
           end)
 
-    method clean_menu browser (label, menu) =
-      browser#with_current_project (fun project ->
-          browser#with_default_target begin fun target ->
-            label := Some (sprintf "Clean \xC2\xAB%s\xC2\xBB" target.Target.name);
-            let targets = project.Prj.targets in
-            List.iter begin fun tg ->
-              let item = GMenu.menu_item ~label:tg.Target.name ~packing:menu#add () in
-              ignore (item#connect#activate ~callback:begin fun () ->
-                  ignore (Task_console.exec ~editor `CLEAN tg)
-                end);
-            end targets;
-            let _ = GMenu.separator_item ~packing:menu#add () in
-            let item = GMenu.menu_item ~label:"Clean Project" ~packing:menu#add () in
-            item#connect#activate ~callback:browser#project_clean |> ignore;
-          end)
+    method clean_menu browser split_button =
+      browser#with_current_project begin fun project ->
+        browser#with_default_target begin fun target ->
+          let label = sprintf "Clean \xC2\xAB%s\xC2\xBB" target.Target.name in
+          split_button#add_entry
+            (Split_button.Item (label, fun () -> Task_console.exec ~editor `CLEAN target |> ignore));
+          project.Prj.targets |> List.iter begin fun tg ->
+            split_button#add_entry
+              (Split_button.Item (tg.Target.name, fun () -> Task_console.exec ~editor `CLEAN tg |> ignore))
+          end;
+          split_button#add_entry Split_button.Separator;
+          split_button#add_entry (Split_button.Item ("Clean Project", browser#project_clean));
+        end
+      end
 
     method compile_current browser =
       browser#with_current_project (fun project ->
@@ -138,18 +143,18 @@ class ['a] toolbar ~(messages : Messages.messages) ~(hmessages : Messages.messag
             ignore (Task_console.exec ~editor `COMPILE_ONLY target)
           end)
 
-    method compile_menu browser (label, menu) =
-      browser#with_current_project (fun project ->
-          browser#with_default_target begin fun target ->
-            label := Some (sprintf "Compile \xC2\xAB%s\xC2\xBB" target.Target.name);
-            let targets = project.Prj.targets in
-            List.iter begin fun tg ->
-              let item = GMenu.menu_item ~label:tg.Target.name ~packing:menu#add () in
-              ignore (item#connect#activate ~callback:begin fun () ->
-                  ignore (Task_console.exec ~editor `COMPILE_ONLY tg)
-                end);
-            end targets;
-          end)
+    method compile_menu browser split_button =
+      browser#with_current_project begin fun project ->
+        browser#with_default_target begin fun target ->
+          let label = sprintf "Compile \xC2\xAB%s\xC2\xBB" target.Target.name in
+          split_button#add_entry
+            (Split_button.Item (label, fun () -> Task_console.exec ~editor `COMPILE_ONLY target |> ignore));
+          project.Prj.targets |> List.iter begin fun tg ->
+            split_button#add_entry
+              (Split_button.Item (tg.Target.name, fun () -> Task_console.exec ~editor `COMPILE_ONLY tg |> ignore))
+          end;
+        end
+      end
 
     method build_current browser =
       browser#with_current_project (fun project ->
@@ -157,49 +162,53 @@ class ['a] toolbar ~(messages : Messages.messages) ~(hmessages : Messages.messag
             ignore (Task_console.exec ~editor `COMPILE target)
           end)
 
-    method build_menu browser (label, menu) =
-      browser#with_current_project (fun project ->
-          browser#with_default_target begin fun target ->
-            label := Some (sprintf "Build \xC2\xAB%s\xC2\xBB" target.Target.name);
-            let targets = project.Prj.targets in
-            List.iter begin fun tg ->
-              let item = GMenu.menu_item ~label:tg.Target.name ~packing:menu#add () in
-              ignore (item#connect#activate ~callback:begin fun () ->
-                  ignore (Task_console.exec ~editor `COMPILE tg)
-                end); ()
-            end targets;
-          end)
+    method build_menu browser split_button =
+      browser#with_current_project begin fun project ->
+        browser#with_default_target begin fun target ->
+          let label = sprintf "Build \xC2\xAB%s\xC2\xBB" target.Target.name in
+          split_button#add_entry
+            (Split_button.Item (label, fun () -> Task_console.exec ~editor `COMPILE target |> ignore));
+          project.Prj.targets
+          |> List.iter begin fun tg ->
+            split_button#add_entry
+              (Split_button.Item (tg.Target.name, fun () -> Task_console.exec ~editor `COMPILE tg |> ignore));
+          end
+        end
+      end
 
     method run_current browser =
-      browser#with_current_project (fun project ->
-          browser#with_default_runtime_config ~open_dialog:true (fun rc ->
-              let bc = List.find (fun b -> b.Target.id = rc.Rconf.target_id) project.Prj.targets in
-              ignore (Task_console.exec ~editor (`RCONF rc) bc)))
+      browser#with_current_project begin fun project ->
+        browser#with_default_runtime_config ~open_dialog:true (fun rc ->
+            let bc = List.find (fun b -> b.Target.id = rc.Rconf.target_id) project.Prj.targets in
+            ignore (Task_console.exec ~editor (`RCONF rc) bc))
+      end
 
-    method run_menu browser (label, menu) =
-      browser#with_current_project (fun project ->
-          browser#with_default_runtime_config ~open_dialog:true (fun default_rc ->
-              label := Some (sprintf "Run \xC2\xAB%s\xC2\xBB" default_rc.Rconf.name);
-              let targets = project.Prj.targets in
-              List.iter begin fun rc ->
-                let item = GMenu.menu_item ~label:rc.Rconf.name ~packing:menu#add () in
-                ignore (item#connect#activate ~callback:begin fun () ->
-                    try
-                      let bc = List.find (fun b -> b.Target.id = rc.Rconf.target_id) targets in
-                      ignore (Task_console.exec ~editor (`RCONF rc) bc)
-                    with Not_found -> ()
-                  end);
-              end project.Prj.executables))
+    method run_menu browser split_button =
+      browser#with_current_project begin fun project ->
+        browser#with_default_runtime_config ~open_dialog:true (fun default_rc ->
+            let targets = project.Prj.targets in
+            let label = sprintf "Run \xC2\xAB%s\xC2\xBB" default_rc.Rconf.name in
+            List.find_opt (fun b -> b.Target.id = default_rc.Rconf.target_id) targets
+            |> Option.iter (fun bc ->
+                split_button#add_entry
+                  (Split_button.Item (label, fun () -> Task_console.exec ~editor (`RCONF default_rc) bc |> ignore)));
+            project.Prj.executables
+            |> List.iter begin fun rc ->
+              List.find_opt (fun b -> b.Target.id = rc.Rconf.target_id) targets
+              |> Option.iter (fun bc ->
+                  split_button#add_entry
+                    (Split_button.Item (rc.Rconf.name, fun () -> Task_console.exec ~editor (`RCONF rc) bc |> ignore)));
+            end)
+      end
 
     initializer
+      toolbar#misc#set_name "main-toolbar";
       (** File *)
       toolbar#insert tool_new_file;
       toolbar#insert tool_open_file;
       toolbar#insert tool_save;
-      tool_save#set_icon_widget (GMisc.image ~pixbuf:(??? Icons.save_16) ())#coerce;
+      tool_save#set_icon_widget (Gtk_util.label_icon ~color:"#1E90FF" Icon_set.toolbar_save)#coerce;
       toolbar#insert tool_save_all#as_tool_item;
-      tool_save_all#set_image (GMisc.image ~pixbuf:(??? Icons.save_all_16) ())#coerce;
-      (*tool_save_all#connect#popup ~callback:save_all_popup#call;*)
       (** Undo/Redo *)
       let _ = GButton.separator_tool_item ~packing:toolbar#insert () in
       toolbar#insert tool_undo;
@@ -209,7 +218,7 @@ class ['a] toolbar ~(messages : Messages.messages) ~(hmessages : Messages.messag
       toolbar#insert tool_find_repl;
       toolbar#insert tool_item_find_entry;
       toolbar#insert tool_find;
-      tool_find#set_icon_widget (GMisc.image ~pixbuf:(??? Icons.search_again_16) ())#coerce;
+      tool_find#set_icon_widget (Gtk_util.label_icon Icon_set.search_again)#coerce;
       (** Messages, eval, compile file *)
       let _ = GButton.separator_tool_item ~packing:toolbar#insert () in
       toolbar#insert tool_messages;
@@ -218,22 +227,17 @@ class ['a] toolbar ~(messages : Messages.messages) ~(hmessages : Messages.messag
       toolbar#insert tool_eval;
       tool_eval#misc#set_tooltip_text "Eval in Toplevel";
       toolbar#insert tool_compile_file;
-      tool_compile_file#set_icon_widget (Icons.create (??? Icons.compile_file_16))#coerce;
+      tool_compile_file#set_icon_widget (Gtk_util.label_icon Icon_set.toolbar_compile_file)#coerce;
       let _ = GButton.separator_tool_item ~packing:toolbar#insert () in
       toolbar#insert tool_targets;
-      tool_targets#set_icon_widget (Icons.create (??? Icons.target_16))#coerce;
+      tool_targets#set_icon_widget (Gtk_util.label_icon Icon_set.toolbar_targets)#coerce;
       (** Clean, Compile, Build, Run *)
       let _ = GButton.separator_tool_item ~packing:toolbar#insert () in
       toolbar#insert tool_clean#as_tool_item;
-      tool_clean#set_image (GMisc.image ~pixbuf:(??? Icons.clear_build_16) ())#coerce;
       toolbar#insert tool_compile#as_tool_item;
-      tool_compile#set_image (GMisc.image ~pixbuf:(??? Icons.compile_all_16) ())#coerce;
-      tool_compile#misc#set_tooltip_text "Compile only";
       toolbar#insert tool_build#as_tool_item;
-      tool_build#set_image (GMisc.image ~pixbuf:(??? Icons.build_16) ())#coerce;
       tool_build#misc#set_tooltip_text "Build";
       toolbar#insert tool_run#as_tool_item;
-      tool_run#set_image (GMisc.image ~icon_size:`MENU ~pixbuf:(??? Icons.start_16) ())#coerce;
       (** Location History *)
       let _ = GButton.separator_tool_item ~packing:toolbar#insert () in
       toolbar#insert tool_back#as_tool_item;
@@ -241,25 +245,18 @@ class ['a] toolbar ~(messages : Messages.messages) ~(hmessages : Messages.messag
       toolbar#insert tool_last_edit_loc;
       let _ = GButton.separator_tool_item ~draw:false ~expand:true ~packing:toolbar#insert () in
       toolbar#insert tool_close_file;
-      tool_close_file#set_icon_widget (GMisc.image ~pixbuf:(??? Icons.close_16) ())#coerce;
+      tool_close_file#set_icon_widget (Gtk_util.label_icon Icon_set.toolbar_close)#coerce;
       ()
 
     method bind_signals : 'a -> unit = fun browser ->
       (** file *)
       ignore (tool_new_file#connect#clicked ~callback:browser#dialog_file_new);
       ignore (tool_open_file#connect#clicked ~callback:editor#dialog_file_open);
-      ignore (tool_save#connect#clicked ~callback:begin fun () ->
-          Gaux.may ~f:editor#save (editor#get_page `ACTIVE)
-        end);
-      ignore (tool_save_all#connect#clicked ~callback:browser#save_all);
-      ignore (tool_save_all#connect#show_menu ~callback:begin fun (label, menu) ->
-          List.iter begin fun p ->
-            if p#view#buffer#modified then begin
-              let item = GMenu.menu_item ~label:(Filename.basename p#get_filename) ~packing:menu#append () in
-              ignore (item#connect#activate ~callback:p#save);
-            end
-          end editor#pages;
-        end);
+      ignore (tool_save#connect#clicked ~callback:(fun () ->
+          Gaux.may ~f:editor#save (editor#get_page `ACTIVE)));
+      tool_save_all#label#misc#modify_fg [`NORMAL, `NAME "#1E90FF"];
+      tool_save_all#connect#clicked ~callback:browser#save_all |> ignore;
+      tool_save_all#connect#popup ~callback:(fun () -> self#save_all_menu browser tool_save_all#as_button) |> ignore;
       ignore (tool_close_file#connect#clicked ~callback:(fun () ->
           editor#with_current_page (fun page -> ignore (editor#dialog_confirm_close page))));
       (** undo/redo *)
@@ -284,8 +281,8 @@ class ['a] toolbar ~(messages : Messages.messages) ~(hmessages : Messages.messag
         end);
       ignore (tool_find#connect#clicked ~callback:search_again);
       (** Messages, eval, compile file *)
-      ignore (self#connect#tool_messages_clicked ~callback:(fun _-> ((Messages.vmessages#set_visible  (not messages#visible)) : unit)));
-      ignore (self#connect#tool_hmessages_clicked ~callback:(fun _-> ((Messages.hmessages#set_visible (not hmessages#visible)) : unit)));
+      ignore (self#connect#tool_messages_clicked ~callback:(fun _-> (((Messages.vmessages())#set_visible  (not messages#visible)) : unit)));
+      ignore (self#connect#tool_hmessages_clicked ~callback:(fun _-> (((Messages.hmessages())#set_visible (not hmessages#visible)) : unit)));
       ignore (tool_eval#connect#clicked ~callback:begin fun () ->
           Gaux.may ~f:(fun p -> p#ocaml_view#obuffer#send_to_shell ()) (editor#get_page `ACTIVE)
         end);
@@ -296,25 +293,25 @@ class ['a] toolbar ~(messages : Messages.messages) ~(hmessages : Messages.messag
           end
         end);
       (** Targets *)
-      ignore (tool_targets#connect#clicked ~callback:(fun () -> browser#dialog_project_properties ?page_num:(Some 1) ?show:(Some true) ()));
+      ignore (tool_targets#connect#clicked ~callback:(fun () -> browser#dialog_project_properties ?page_num:(Some "targets") ?show:(Some true) ()));
       (* clean *)
-      ignore (tool_clean#connect#clicked ~callback:(fun () -> self#clean_current browser));
-      ignore (tool_clean#connect#show_menu ~callback:(self#clean_menu browser));
+      tool_clean#connect#clicked ~callback:(fun () -> self#clean_current browser) |> ignore;
+      tool_clean#connect#popup ~callback:(fun () -> self#clean_menu browser tool_clean#as_button) |> ignore;
       (* compile *)
-      ignore (tool_compile#connect#clicked ~callback:(fun () -> self#compile_current browser));
-      ignore (tool_compile#connect#show_menu ~callback:(self#compile_menu browser));
+      tool_compile#connect#clicked ~callback:(fun () -> self#compile_current browser) |> ignore;
+      tool_compile#connect#popup ~callback:(fun () -> self#compile_menu browser tool_compile#as_button) |> ignore;
       (* build *)
-      ignore (tool_build#connect#clicked ~callback:(fun () -> self#build_current browser));
-      ignore (tool_build#connect#show_menu ~callback:(self#build_menu browser));
+      tool_build#connect#clicked ~callback:(fun () -> self#build_current browser) |> ignore;
+      tool_build#connect#popup ~callback:(fun () -> self#build_menu browser tool_build#as_button) |> ignore;
       (* run *)
-      ignore (tool_run#connect#clicked ~callback:(fun () -> self#run_current browser));
-      ignore (tool_run#connect#show_menu ~callback:(self#run_menu browser));
+      tool_run#connect#clicked ~callback:(fun () -> self#run_current browser) |> ignore;
+      tool_run#connect#popup ~callback:(fun () -> self#run_menu browser tool_run#as_button) |> ignore;
       (** Location History *)
-      tool_back#connect#clicked ~callback:(fun () -> browser#goto_location `PREV);
-      tool_forward#connect#clicked ~callback:(fun () -> browser#goto_location `NEXT);
-      tool_last_edit_loc#connect#clicked ~callback:(fun () -> browser#goto_location `LAST);
-      tool_back#connect#show_menu ~callback:(fun (dir, menu) -> browser#create_menu_history `BACK ~menu);
-      tool_forward#connect#show_menu ~callback:(fun (dir, menu) -> browser#create_menu_history `FORWARD ~menu);
+      tool_back#connect#clicked ~callback:(fun () -> browser#goto_location `PREV) |> ignore;
+      tool_forward#connect#clicked ~callback:(fun () -> browser#goto_location `NEXT) |> ignore;
+      tool_last_edit_loc#connect#clicked ~callback:(fun () -> browser#goto_location `LAST) |> ignore;
+      tool_back#connect#popup ~callback:(fun () -> browser#create_menu_history `BACK tool_back#as_button) |> ignore;
+      tool_forward#connect#popup ~callback:(fun () -> browser#create_menu_history `FORWARD tool_forward#as_button) |> ignore;
       ()
 
     method update current_project =

@@ -38,7 +38,7 @@ let ocamldoc_paragraph_bgcolor_enabled   = true
 let fade_window_enabled                  = true (* Fade effect for popup windows *)
 let matching_delim_border_color : dcolor = { light = `NAME "#ff0000"; dark = `NAME "#ff0000" }
 let word_border_color : dcolor           = { light = `NAME "#ffffff"; dark = `NAME "#ffffff" }
-let ref_border_color : dcolor            = { light = `NAME "#0090d0"; dark = `NAME "#00d090" }
+let ref_border_color : dcolor            = { light = `NAME "#0090d0"; dark = `NAME "#00F0B0" }
 let ref_bg_color : dcolor                = { light = `NAME "#0090d0"; dark = `NAME "#00d090" }
 let error_popup_bg_color : dcolor        = { light = `NAME "#ffeef2"; dark = `NAME "#ffc6d4" }
 let error_popup_border_color : dcolor    = { light = `NAME "#ff6a99"; dark = `NAME "#ff6a99" }
@@ -47,11 +47,11 @@ let error_underline_shadow : dcolor      = { light = `NAME "#FFa0a0"; dark = `NA
 let error_underline_mode                 = (`CUSTOM : [`GTK | `CUSTOM])
 let warning_popup_bg_color : dcolor      = { light = `NAME "#fff4e8"; dark = `NAME "#fecc8f" }
 let warning_popup_border_color : dcolor  = { light = `NAME "#FFB33C"; dark = `NAME "darkorange" }
-let warning_underline_color : dcolor     = { light = `NAME "#fff4e8"; dark = `NAME "#6e3d00" }
-let warning_underline_shadow : dcolor    = { light = `NAME "#FFE36C"; dark = `NAME "#FFE36C" }
+let warning_underline_color : dcolor     = { light = `NAME "#fff4e8"; dark = `NAME "#FFE36C" }
+let warning_underline_shadow : dcolor    = { light = `NAME "#FFE36C"; dark = `NAME "#6e3d00" }
 let warning_unused_color                 = { light = "#a0a0a0"; dark = "#707070" }
 let warning_unused_tag_name              = "tag_warning_unused"
-let warning_tootip_enabled               = false
+let warning_tootip_enabled               = true
 let current_line_width                   = 2 (* Must be >= 1. Left margin is automatically increased by current_line_width *)
 let current_line_style                   = (*`ON_OFF_DASH*) `SOLID
 let current_line_join                    = (*`ROUND `MITER `BEVEL *) `BEVEL
@@ -66,14 +66,13 @@ let code_folding_tag_invisible_name      = "fold-invisible"
 let code_folding_tag_highlight_name      = "fold-highlight"
 let code_folding_expander_color          = `NAME "#ff0000"
 
-let global_gutter_size                   = 30
-let global_gutter_diff_color_add         = { light = "#60b060"; dark = "#13401e" }
-let global_gutter_diff_color_del         = { light = "#ff6060"; dark = "#3e181d" }
-let global_gutter_diff_color_change      = { light = "#0079FF"; dark = "#0079FF" }
+let overview_ruler_size                  = 30
+let gutter_diff_bar_instead_of_triangle  = false
+let diff_color_add                       = { light = "#60b060"; dark = "#134013" }
+let diff_color_delete                    = { light = "#ff6060"; dark = "#401313" }
+let diff_color_change                    = { light = "#0079FF"; dark = "#0079FF" }
 let global_gutter_diff_style             = (`COLOR false : [`BW | `COLOR of bool])
 let find_replace_history_max_length      = 75
-let find_text_output_highlight           = `DEFAULT, `DEFAULT (*`NAME "#ffff7e", `NONE*) (* Background and foreground colors to highlight occurrences where the pattern matches.
-                                                                                            (`NONE=do not change color; `DEFAULT=default color; `NAME=specific color)*)
 let find_text_output_linenumber_fgcolor  = { light = "#000000"; dark = "#e1e1e1" }
 let file_history_filename                = App_config.ocamleditor_user_home // "file_history"
 let file_history_max_length              = 300
@@ -85,6 +84,7 @@ let location_history_max_edit            = 5
 let module_browser_max_results           = 150 (* Max. number of search results to display in the search_entry as you type *)
 let module_browser_secondary_title_color = { light = "#877033"; dark = "#707070" }
 let completion_name_table_enabled        = true
+let completion_incremental               = true
 let layout_find_module_browser           = `VERTICAL
 (* Path relative to the project home directory where to find custom templates. *)
 let template_project_filename            = ".extensions" // "templates.cma"
@@ -102,7 +102,8 @@ let _ = Printexc.record_backtrace true
 
 let _ = App_config.ensure_ocamleditor_user_home ()
 let _ = Unix.putenv "TERM" ""
-let getenv_ocamllib = try Some (Sys.getenv "OCAMLLIB") with Not_found -> None
+
+let bookmark_limit = 10
 
 (** Commands *)
 let find_command name =
@@ -134,6 +135,7 @@ let dot_version = get_version "dot -V"
 let plink_version = get_version "plink -V" (* exits with status = 1 *)
 let xdg_open_version = get_version "xdg-open --version"
 let git_version = get_version ~ok_status:1 "git --version"
+let ocamlmerlin_version = get_version "ocamlmerlin -version"
 
 
 (** GTK config *)
@@ -149,7 +151,7 @@ let current_line_border_adjust, dash_style, dash_style_offset =
   | _     -> 1, `DOUBLE_DASH, None
 
 (** Clear OCAMLLIB environment variable *)
-let _ = Ocaml_config.putenv_ocamllib ()
+let _ = Ocaml_config.unset_ocamllib ()
 
 (** geometry_memo_filename *)
 let geometry_memo_filename = Filename.concat App_config.ocamleditor_user_home "geometry_memo.ocaml"

@@ -46,9 +46,9 @@ let file_select ~editor () =
   let sw = GBin.scrolled_window ~shadow_type:`IN ~hpolicy:`AUTOMATIC ~vpolicy:`AUTOMATIC
       ~packing:vbox#add () in
   let view = GTree.view ~model:model ~headers_visible:false ~reorderable:true ~width:130 ~packing:sw#add () in
-  view#append_column vc_icon;
-  view#append_column vc_name;
-  view#append_column vc_path;
+  view#append_column vc_icon |> ignore;
+  view#append_column vc_name |> ignore;
+  view#append_column vc_path |> ignore;
   view#selection#set_mode `MULTIPLE;
   view#set_search_column 1;
   List.iter begin fun p ->
@@ -67,12 +67,12 @@ let file_select ~editor () =
       ~packing:(vbox#pack ~expand:false) () in
   let button_close = GButton.button ~label:"Close files" ~packing:bbox#add () in
   let button_cancel = GButton.button ~label:"Done" ~packing:bbox#add () in
-  button_cancel#connect#clicked ~callback:window#destroy;
+  button_cancel#connect#clicked ~callback:window#destroy |> ignore;
   let activate () =
     List.iter begin fun path ->
       let row = model#get_iter path in
       let filename = model#get ~row ~column:col_path in
-      ignore (editor#open_file ~active:true ~scroll_offset:0 ~offset:0 ?remote:None filename)
+      ignore (editor#open_file ~active:true ~offset:0 ?remote:None filename)
     end view#selection#get_selected_rows;
     window#destroy()
   in
@@ -82,7 +82,7 @@ let file_select ~editor () =
       List.iter begin fun path ->
         let row = model#get_iter path in
         let filename = model#get ~row ~column:col_path in
-        let page = editor#open_file ~active:true ~scroll_offset:0 ~offset:0 ?remote:None filename in
+        let page = editor#open_file ~active:true ~offset:0 ?remote:None filename in
         Gaux.may (editor#get_page `ACTIVE) ~f:(fun p -> ignore (editor#dialog_confirm_close p));
         closing := row :: !closing;
       end view#selection#get_selected_rows;
@@ -135,8 +135,7 @@ open Preferences
 (** save_modified *)
 let save_modified ~editor ~close ~callback pages =
   if pages <> [] then begin
-    let dialog = GWindow.dialog ~position:`CENTER ~border_width:5 ~no_separator:true
-        ~icon:(??? Icons.oe) ~modal:true ~title:"Save Modified" () in
+    let dialog = GWindow.dialog ~position:`CENTER ~border_width:5 ~modal:true ~title:"Save Modified" () in
     let checklist = new Checklist.checklist
       ~packing:dialog#vbox#add
       (List.map (fun (x, p) -> x, p#get_filename) pages) in
@@ -161,7 +160,7 @@ let save_modified ~editor ~close ~callback pages =
 
 (** file_open *)
 let file_open ~editor () =
-  let path = editor#project.Prj.root // Prj.default_dir_src in
+  let path = editor#project.Prj.local.Prj.root // Prj.default_dir_src in
   let filters = [
     ("Source files", ["*.ml*"; "README*"; "INSTALL*"; "META";
                       "ChangeLog"; "CHANGES"; "NEWS*"; "TODO*"; "BUGS*"; "CONTRIB*";
@@ -169,18 +168,18 @@ let file_open ~editor () =
     ("All files", ["*"])]
   in
   let dialog = GWindow.file_chooser_dialog ~action:`OPEN ~width:600 ~height:600
-      ~title:"Open file..." ~icon:(??? Icons.oe) ~position:`CENTER ~show:false () in
+      ~title:"Open file..." ~position:`CENTER ~show:false () in
   List.iter begin fun (name, patterns) ->
     dialog#add_filter (GFile.filter ~name ~patterns ())
   end filters;
   dialog#add_select_button_stock `OK `OK;
   dialog#add_button_stock `CANCEL `CANCEL;
-  dialog#set_current_folder path;
+  dialog#set_current_folder path |> ignore;
   dialog#set_select_multiple true;
   match dialog#run () with
   | `OK ->
       List.iter (fun filename ->
-          ignore (editor#open_file ~active:true ~scroll_offset:0 ~offset:0 ?remote:None filename)) dialog#get_filenames;
+          ignore (editor#open_file ~active:true ~offset:0 ?remote:None filename)) dialog#get_filenames;
       dialog#destroy()
   | _ -> dialog#destroy()
 

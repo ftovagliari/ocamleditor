@@ -32,7 +32,9 @@ let mkrelease () =
   if is_win32 then begin
     pushd "..";
     kprintf run "ocaml build.ml -verbose 0 build oebuild oeproc";
-    kprintf run "ocaml tools/prepare_build.ml -generate-oebuild-script %s" redirect_stdout;
+    pushd "src";
+    kprintf run "ocaml -I +unix -I +str str.cma unix.cma generate_oebuild_script.ml %s" redirect_stdout;
+    popd();
     kprintf run "ocaml build.ml distclean %s" redirect_stdout;
     let name = Filename.basename (Sys.getcwd ()) in
     let version = match get_lines_from_file ~filename:"VERSION" [1] with (_, x) :: [] -> x | _ -> assert false in
@@ -43,7 +45,7 @@ let mkrelease () =
     kprintf remove_file "%s%s" package suffix;
     kprintf run "mkdir %s" path;
     kprintf run "cp -r %s/src %s/icons %s/tools %s" name name name path;
-    kprintf run "cp %s/README %s/NEWS %s/COPYING %s/%s.project %s/ocamleditor.nsi %s/build.ml %s/header %s/VERSION %s"
+    kprintf run "cp %s/README.md %s/NEWS %s/COPYING %s/%s.project %s/ocamleditor.nsi %s/build.ml %s/header %s/VERSION %s"
       name name name name name name name name name path;
     let cwd = Sys.getcwd() in
     pushd (Filename.dirname path);

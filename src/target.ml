@@ -224,7 +224,9 @@ let create_cmd_line ?(flags=[]) ?(can_compile_native=true) target =
 (** tasks_compile *)
 let rec tasks_compile ?(name="tasks_compile") ?(flags=[]) ?(build_deps=[]) ?can_compile_native target =
   if Oebuild.check_restrictions target.restrictions then begin
-    let build_deps = List.map (fun bc -> List.flatten (tasks_compile ~name:(sprintf "Build \xC2\xAB%s\xC2\xBB" bc.name) ~flags ?can_compile_native bc)) build_deps in
+    let build_deps = List.map (fun bc ->
+        List.flatten
+          (tasks_compile ~name:(sprintf "Build \xC2\xAB%s\xC2\xBB" bc.name) ~flags ?can_compile_native bc)) build_deps in
     let build_deps = List.flatten build_deps in
     let filter_tasks = filter_external_tasks target in
     let et_before_compile = filter_tasks Task.Before_compile in

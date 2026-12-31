@@ -32,7 +32,7 @@ let sync_editor ~editor ~page ~filename window =
   in
   page#revert();
   (*editor#close page;*)
-  match editor#open_file ~active:true ~scroll_offset:0 ~offset:0 ?remote filename with
+  match editor#open_file ~active:true ~offset:0 ?remote filename with
   | Some page ->
       editor#load_page ?scroll:None page;
       editor#goto_view page#view;
@@ -44,13 +44,13 @@ let sync_editor ~editor ~page ~filename window =
 
 (** create_file *)
 let create_file ~editor ~page ~text ~filename window =
-  File_util.write filename text;
+  File_util.write ~filename ~text;
   sync_editor ~editor ~page ~filename window
 
 (** window *)
 let window ~editor ~page () =
   let window = GWindow.file_chooser_dialog
-      ~action:`SAVE ~icon:(!Otherwidgets_config.app_icon())
+      ~action:`SAVE 
       ~title:(sprintf "Save \xC2\xAB%s\xC2\xBB as..." (Filename.basename page#get_filename))
       ~position:`CENTER ~modal:true ~show:false ()
   in

@@ -26,63 +26,63 @@ open Utils
 open GUtil
 open Oe
 open Preferences
+open Option_syntax
 
 class browser window =
-  (* signals *)
   let startup                            = new startup () in
-  let switch_project                     = new switch_project () in
   let project_history_changed            = new project_history_changed () in
-  (*  *)
-  let get_menu_item_nav_history_backward = ref (fun () -> failwith "get_menu_item_nav_history_backward") in
-  let get_menu_item_nav_history_forward  = ref (fun () -> failwith "get_menu_item_nav_history_forward") in
-  let get_menu_item_nav_history_last     = ref (fun () -> failwith "get_menu_item_nav_history_last") in
-  let get_menu_item_undo                 = ref (fun () -> failwith "get_menu_item_undo") in
-  let get_menu_item_redo                 = ref (fun () -> failwith "get_menu_item_redo") in
-  (* Packing *)
+  let project_opened                     = new project_opened () in
+  let project_closed                     = new project_closed () in
+  let vpaned = Option.get !Messages.vpaned in
+  let hpaned = Option.get !Messages.hpaned in
+  let lhpaned = GPack.paned `HORIZONTAL () in
   let editor = new Editor.editor () in
-  let _ = window#add Messages.hpaned#coerce in
-  let vbox = GPack.vbox ~packing:Messages.hpaned#add1 () in
-  let menubarbox = GPack.hbox ~spacing:0 ~packing:vbox#pack () in
+  let headerbar = GPack.header_bar ~title:window#title ~show_close_button:true () in
+  let menubarbox = GPack.hbox ~spacing:0 ~show:false () in
   (* Menubar icon displayed full-screen mode *)
   let window_title_menu_icon = GBin.event_box ~packing:menubarbox#pack ~show:false () in
-  let icon = Gtk_util.label_icon ~width:32 ~height:32 "<span font='18'>\u{e10e}</span>" ~packing:window_title_menu_icon#add in
-  let _ = icon#misc#modify_fg [`NORMAL, `COLOR (icon#misc#style#fg `INSENSITIVE) ] in
-  let _ = window_title_menu_icon#misc#set_property "visible-window" (`BOOL false) in
-
+  let icon = Gtk_util.label_icon ~width:35 ~height:32 Icon_set.title_bar ~packing:window_title_menu_icon#add in
+  let _ = icon#set_xalign 0. in
+  let _ = icon#set_xpad 3 in
+  let _ = window_title_menu_icon#set_visible_window false in
   (* Menubar *)
-  let menubar = GMenu.menu_bar ~border_width:0 ~packing:menubarbox#add () in
+  let menubar = GMenu.menu_bar ~border_width:0 () in
   let cursor = Gdk.Cursor.create `ARROW in
   let _ = menubar#event#connect#motion_notify  ~callback:begin fun _ ->
       Gdk.Window.set_cursor menubar#misc#window cursor;
       false;
     end in
   (* Standard Toolbar *)
-  let toolbar = new Toolbar.toolbar ~messages:Messages.vmessages ~hmessages:Messages.hmessages ~editor () in
-  let _ = vbox#pack toolbar#coerce in
-  let paned = Messages.vpaned in
-  let _ = vbox#add paned#coerce in
+  let toolbar = new Toolbar.toolbar ~messages:(Messages.vmessages()) ~hmessages:(Messages.hmessages()) ~editor () in
   let toolbox = GPack.hbox ~packing:menubarbox#add ~show:false () in
   let _ = GMisc.separator `VERTICAL ~packing:toolbox#pack () in
   (*  *)
   let ebox_project_name = GBin.event_box ~packing:(menubarbox#pack ~expand:false) () in
-  let label_project_name = GMisc.label ~markup:"" ~xpad:5 ~packing:ebox_project_name#add () in
+  let label_project_name = GMisc.label ~markup:"" ~xpad:5 ~ellipsize:`END ~packing:ebox_project_name#add () in
   (* Status bar *)
-  let statusbar = new Statusbar.widget ~packing:vbox#pack () in
-  let gitbar = new Statusbar.gitbar ~packing:(statusbar#pack ~from:`END) () in
+  let statusbar = new Statusbar.widget () in
+  let membar = new Graph.uss_histogram ~packing:(statusbar#pack ~from:`START) ~enabled:preferences#get.Settings_t.memory_graph () in
+  let _ = GMisc.separator `HORIZONTAL ~packing:(statusbar#pack ~from:`START) () in
+  let themebar = new Statusbar.themebar ~packing:(statusbar#pack ~from:`START) () in
+  let _ = GMisc.separator `HORIZONTAL ~packing:(statusbar#pack ~from:`START) () in
+  let opambar = new Statusbar.opambar ~packing:(statusbar#pack ~from:`START) () in
+  let _ = GMisc.separator `HORIZONTAL ~packing:(statusbar#pack ~from:`START) () in
+  let gitbar = new Statusbar.gitbar ~packing:(statusbar#pack ~from:`START) () in
   let _ =
     if Oe_config.unify_statusbars then
       editor#connect#switch_page ~callback:(fun page -> statusbar#pack_editorbar page#statusbar) |> ignore;
-    editor#connect#notification ~callback:statusbar#flash_message |> ignore;
+    (* TODO: Lablgtk3 issue *)
+    (*editor#connect#notification ~callback:statusbar#flash_message |> ignore;*)
   in
   (** Spinner *)
   let activate_spinner (active : Activity.t list) =
     match active with
     | [] ->
-        statusbar#spinner#set_pixbuf (??? Icons.empty_16);
+        statusbar#spinner#stop ();
         statusbar#spinner#misc#set_tooltip_text "";
     | msgs ->
         let msgs = snd (List.split msgs) in
-        statusbar#spinner#set_file (Icon.get_themed_filename "spinner_16.gif");
+        statusbar#spinner#start ();
         statusbar#spinner#misc#set_tooltip_text (String.concat "\n" (List.rev msgs));
   in
   let _ =
@@ -95,20 +95,20 @@ class browser window =
   let hbox_menu_buttons = GPack.hbox ~border_width:0 ~spacing:0 ~packing:align#add () in
 
   let button_menu_iconify = GButton.button ~relief:`NONE ~packing:hbox_menu_buttons#pack () in
-  let _ = GMisc.image ~pixbuf:(??? Icons.minimize_window) ~packing:button_menu_iconify#add () in
+  let _ = Gtk_util.label_icon ~packing:button_menu_iconify#add Icon_set.window_minimize in
   let _ = button_menu_iconify#misc#set_name "windowbutton" in
   let _ = button_menu_iconify#set_focus_on_click false in
 
   let button_menu_reset = GButton.button ~relief:`NONE ~packing:hbox_menu_buttons#pack () in
-  let _ = GMisc.image ~pixbuf:(??? Icons.restore_window) ~packing:button_menu_reset#add () in
+  let _ = Gtk_util.label_icon ~packing:button_menu_reset#add Icon_set.window_restore in
   let _ = button_menu_reset#misc#set_name "windowbutton" in
   let _ = button_menu_reset#set_focus_on_click false in
 
   let button_menu_exit = GButton.button ~relief:`NONE ~packing:hbox_menu_buttons#pack () in
-  let _ = GMisc.image ~pixbuf:(??? Icons.close_window) ~packing:button_menu_exit#add () in
-  let _ = button_menu_exit#misc#set_name "windowbutton" in
+  let label_exit = Gtk_util.label_icon ~packing:button_menu_exit#add Icon_set.window_close in
+  let _ = button_menu_exit#misc#style_context#add_class "close" in
+  let _ = button_menu_exit#misc#style_context#add_class "windowbutton" in
   let _ = button_menu_exit#set_focus_on_click false in
-  let tout_low_prio = Timeout.create ~delay:0.75 () in
 
   object (self)
     val mutable finalize = fun _ -> ()
@@ -117,7 +117,7 @@ class browser window =
     val menubar_visible = new GUtil.variable true;
     val toolbar_visible = new GUtil.variable true;
     val tabbar_visible = new GUtil.variable true;
-    val outline_visible = new GUtil.variable true;
+    val sidebar_visible = new GUtil.variable true;
     val mutable maximized_view_action = `NONE
     val mutable geometry = "";
     val mutable project_history =
@@ -140,14 +140,6 @@ class browser window =
             mva_fullscreen = false;
             mva_decorated  = false;
           });
-      `FIRST, (fun () -> {
-            mva_menubar    = true(*Preferences.preferences#get.Preferences.pref_max_view_1_menubar*);
-            mva_toolbar    = Preferences.preferences#get.max_view_1_toolbar;
-            mva_tabbar     = Preferences.preferences#get.max_view_1_tabbar;
-            mva_messages   = Preferences.preferences#get.max_view_1_messages;
-            mva_fullscreen = false;
-            mva_decorated  = false;
-          });
       `SECOND, (fun () -> {
             mva_menubar    = true(*Preferences.preferences#get.Preferences.pref_max_view_2_menubar*);
             mva_toolbar    = Preferences.preferences#get.max_view_2_toolbar;
@@ -164,8 +156,8 @@ class browser window =
     (*method vmessages = Messages.vmessages
       method hmessages = Messages.hmessages*)
     method shell () =
-      self#with_current_project (fun project -> Ocaml_shell.append_page ~project Messages.vmessages);
-      Messages.vmessages#set_visible true;
+      self#with_current_project (fun project -> Ocaml_shell.append_page ~project (Messages.vmessages()));
+      (Messages.vmessages())#set_visible true;
 
     method save_all () =
       editor#save_all();
@@ -197,56 +189,49 @@ class browser window =
         Names.Cache.save ~project;
         Project.unload project;
         List.iter (fun p -> Autosave.delete ~filename:p#get_filename ()) editor#pages;
+        current_project#set None;
+        project_closed#call ();
       end
 
     method project_open filename =
       self#project_close();
       let proj = Project.load filename in
       current_project#set (Some proj);
-      Project.load_path proj;
       editor#set_history_switch_page_locked true;
-      (*crono ~label:"close_all" *)editor#close_all ();
       editor#set_project proj;
-      Sys.chdir (proj.root // Prj.default_dir_src);
+      Sys.chdir (proj.local.root // Prj.default_dir_src);
       Gmisclib.Idle.add ~prio:300 self#set_title;
-      (File_history.add project_history) filename;
+      File_history.add project_history filename;
       Names.Cache.load ~project:proj;
       Autosave.recover ();
-      Gmisclib.Idle.add ~prio:300(*crono ~label:"dialog_project_properties" (fun () -> *)(self#dialog_project_properties ~show:false);
+      Gmisclib.Idle.add ~prio:300 (self#dialog_project_properties ~show:false);
       begin
         try Templ.load_custom (`project proj)
         with Templ.Error (msg, details) ->
           (Dialog.message ~title:"Warning" ~message:(sprintf "%s\n\n\"%s\"" msg details) `WARNING);
       end;
-      (*Project.load_rc_icons proj;*)
-      switch_project#call();
+      project_opened#call ();
       (* Load files *)
-      let active_exists = ref false in
-      let i = ref 0 in
-      let _ =
-        List.map (begin fun (filename, scroll_offset, offset, active) ->
-            let filename = List.fold_left (//) "" (filename_split filename) in
-            incr i;
-            active_exists := !active_exists || active;
-            let active = active || (List.length proj.open_files = !i && not !active_exists) in
-            editor#open_file ~active ~scroll_offset ~offset ?remote:None filename;
-          end) proj.open_files
-      in
+      let is_active_set = ref false in
+      List.iteri begin fun i (filename, scroll_offset, offset, active) ->
+        let filename = List.fold_left (//) "" (filename_split filename) in
+        let active = active || (not !is_active_set && List.length proj.local.editor_view_state = (i + 1)) in
+        editor#open_file ~active ~offset ?remote:None filename |> ignore;
+        is_active_set := active || !is_active_set;
+      end proj.local.editor_view_state;
       editor#set_history_switch_page_locked false;
-      proj.open_files <- [];
+      proj.local.editor_view_state <- [];
       proj.modified <- false;
-      self#update_git_status();
       proj
-
 
     method dialog_project_open () =
       let project_home =
-        match self#current_project#get with Some p -> p.Prj.root | _ -> App_config.user_home
+        match self#current_project#get with Some p -> p.Prj.local.Prj.root | _ -> App_config.user_home
       in
       let pat1 = "*"^Prj.default_extension in
       let pat2 = "*"^Prj.old_extension in
       let dialog = GWindow.file_chooser_dialog ~action:`OPEN ~width:600 ~height:600
-          ~title:"Open project..." ~icon:(??? Icons.oe) ~position:`CENTER ~show:false () in
+          ~title:"Open project..." ~position:`CENTER ~show:false () in
       dialog#add_filter (GFile.filter
                            ~name:(sprintf "%s projects (%s)" About.program_name pat1) ~patterns:[pat1] ());
       dialog#add_filter (GFile.filter
@@ -257,18 +242,21 @@ class browser window =
       dialog#set_current_folder (Filename.dirname project_home) |> ignore;
       match dialog#run () with
       | `OK ->
-          List.iter begin fun filename ->
-            let filename, save = if filename ^^^ Prj.old_extension then (Filename.chop_extension filename) ^ Prj.default_extension, true else filename, false in
-            let proj = self#project_open filename in
-            Quick_file_chooser.add_roots ~roots:[Filename.dirname filename] ~filter:Dialog_find_file.filter;
-            if save then (Project.save ~editor proj);
-          end dialog#get_filenames;
+          begin
+            match dialog#get_filenames with
+            | [ filename ] ->
+                let is_save = filename ^^^ Prj.old_extension in
+                let proj = self#project_open filename in
+                Quick_file_chooser.add_roots ~roots:[Filename.dirname filename] ~filter:Dialog_find_file.filter;
+                if is_save then (Project.save ~editor proj);
+            | _ -> ()
+          end;
           dialog#destroy()
       | _ -> dialog#destroy()
 
     method dialog_project_properties ?page_num ?(show=true) () =
       self#with_current_project begin fun project ->
-        let id = Project.fullpath project in
+        let id = Project.Path.fullname project in
         let remove_from_cache () =
           cache_dialog_project_properties <- List.filter (fun (x, _) -> x <> id) cache_dialog_project_properties
         in
@@ -298,10 +286,6 @@ class browser window =
           end;
         with Not_found ->
           let window, widget = Project_properties.create ~editor ?page_num ~show () in
-          (* "widget" (the "Project Properties" dialog) is cached, then
-             browser#current_project and the project instance stored in the dialog can
-             be different objects (i.e. after a project switch in the IDE).  *)
-          ignore (widget#connect#project_changed ~callback:(fun proj -> current_project#set (Some proj)));
           ignore (window#connect#destroy ~callback:(fun _ -> remove_from_cache()));
           ignore (window#misc#connect#hide ~callback:begin fun () ->
               toolbar#update current_project#get;
@@ -339,11 +323,33 @@ class browser window =
         Project_properties.create ~show:true ~editor ~new_project ~callback:begin fun proj ->
           self#project_close();
           Project.save ~editor new_project;
-          ignore (self#project_open (Project.fullpath proj));
+          let filename = Project.Path.fullname proj in
+          self#project_open filename |> ignore
         end ()
       in
       window#set_modal true;
-      ignore (widget#connect#project_changed ~callback:(fun proj -> current_project#set (Some proj)));
+      ignore (widget#connect#project_saved ~callback:(fun () -> current_project#set (Some new_project)));
+
+    method dialog_project_new_from_template () =
+      let@ parent_folder, project_name, template = Dialog_project_template.window () in
+      self#project_close();
+      let filename = parent_folder // project_name // (project_name^Prj.default_extension) in
+      let new_project = Project.create ~filename () in
+      Project_template.apply new_project template;
+      Project.save ~editor new_project;
+      Project_template.write_files new_project template;
+      self#project_open filename |> ignore;
+      new_project.targets
+      |> List.find_opt (fun t -> t.Target.default)
+      |> Option.iter (Task_console.exec ~editor ~with_deps:true `COMPILE);
+      current_project#set (Some new_project);
+      let src = Project.Path.src new_project in
+      template.Project_template.files
+      |> List.iter begin fun (name, _) ->
+        let filename = src // name in
+        editor#open_file ~active:true ~offset:0 filename |> ignore;
+      end;
+      Project_dune.write new_project |> ignore;
 
     method dialog_file_new = Dialog_file_new.show ~editor:self#editor;
 
@@ -356,7 +362,7 @@ class browser window =
 
     method dialog_find_file ?all () =
       self#with_current_project begin fun project ->
-        let current = project.Prj.root in
+        let current = project.Prj.local.Prj.root in
         let roots = project_history.File_history.content in (* project filenames .xml *)
         let roots = List.filter ((<>) current) (List.map Filename.dirname roots) in
         let roots = current :: roots in
@@ -370,47 +376,47 @@ class browser window =
 
     method tabbar_visible = tabbar_visible
 
-    method outline_visible = outline_visible
+    method sidebar_visible = sidebar_visible
 
     method private set_geometry () =
-      let alloc = window#misc#allocation in
+      let width, height = window#get_size () in
       geometry <- sprintf "%d\n%d\n%d\n%d\n%b\n%b\n%b\n%b\n"
-          (alloc.Gtk.width) (alloc.Gtk.height) (alloc.Gtk.x) (alloc.Gtk.y)
-          menubar_visible#get editor#show_tabs toolbar_visible#get outline_visible#get;
+          width height 0 0
+          menubar_visible#get editor#show_tabs toolbar_visible#get sidebar_visible#get;
 
     method update_git_status () =
-      Timeout.set tout_low_prio 0 begin fun () ->
-        let with_project f =
-          match current_project#get with
-          | Some proj -> f proj
-          | _ -> ()
-        in
-        with_project begin fun proj ->
-          ksprintf label_project_name#set_label "<b>%s</b>" proj.Prj.name;
-          label_project_name#misc#set_tooltip_text (Project.fullpath proj);
-        end;
-        Git.toplevel begin function
-        | Some toplevel ->
-            gitbar#button_gitpath#set_label (Filename.basename toplevel);
-            toplevel |> Filename.dirname |> gitbar#button_gitpath#misc#set_tooltip_text;
-        | _ ->
-            gitbar#button_gitpath#set_label "";
-            gitbar#button_gitpath#misc#set_tooltip_text "";
-        end;
-        Git.status begin function
-        | Some s ->
+      Gmisclib_util.idle_add ~prio:300 begin fun () ->
+        match current_project#get with
+        | Some proj ->
+            ksprintf label_project_name#set_label "<b>%s</b>" proj.Prj.name;
+            label_project_name#misc#set_tooltip_text (Project.Path.fullname proj);
             gitbar#misc#show();
-            gitbar#button_gitbranch#set_label s.Git.branch;
-            let changes =
-              s.Git.added + s.Git.modified + s.Git.deleted + s.Git.renamed + s.Git.copied + s.Git.untracked + s.Git.ignored
-            in
-            gitbar#button_gitpending#set_label (sprintf "%3d" changes);
-            Git.markup_of_status s |> gitbar#button_gitpending#misc#set_tooltip_markup;
-            gitbar#button_gitunpushed#set_label (sprintf "%3d" s.Git.ahead);
-            s.Git.ahead |> sprintf "%d unpushed commits" |> gitbar#button_gitunpushed#misc#set_tooltip_markup;
+            Git.toplevel begin function
+            | Some toplevel ->
+                gitbar#button_gitpath#set_label (Filename.basename toplevel);
+                toplevel |> Filename.dirname |> gitbar#button_gitpath#misc#set_tooltip_text;
+            | _ ->
+                gitbar#button_gitpath#set_label "";
+                gitbar#button_gitpath#misc#set_tooltip_text "";
+            end;
+            Git.status begin function
+            | Some s ->
+                gitbar#misc#show();
+                gitbar#button_gitbranch#set_label s.Git.branch;
+                let changes =
+                  s.Git.added + s.Git.modified + s.Git.deleted + s.Git.renamed + s.Git.copied + s.Git.untracked + s.Git.ignored
+                in
+                gitbar#button_gitpending#set_label (sprintf "%3d" changes);
+                Git.markup_of_status s |> gitbar#button_gitpending#misc#set_tooltip_markup;
+                gitbar#button_gitunpushed#set_label (sprintf "%3d" s.Git.ahead);
+                s.Git.ahead |> sprintf "%d unpushed commits" |> gitbar#button_gitunpushed#misc#set_tooltip_markup;
+            | _ ->
+                gitbar#misc#hide();
+            end;
         | _ ->
+            label_project_name#set_label "";
+            label_project_name#misc#set_tooltip_text "";
             gitbar#misc#hide();
-        end;
       end
 
     method set_title () =
@@ -422,7 +428,7 @@ class browser window =
       match current_project#get with
       | Some proj ->
           let projectname = proj.Prj.name in
-          [projectname; " - "; filename]
+          [filename;  " \xe2\x80\x94 "; projectname]
           |> String.concat ""
           |> window#set_title;
       | _ ->
@@ -430,11 +436,11 @@ class browser window =
 
     val mutable busy = false
 
-    method set_maximized_view (view : [ `FIRST | `NONE | `SECOND ]) =
+    method set_maximized_view (view : [ `NONE | `SECOND ]) =
       let mb = menubar_visible#get in
       let tb = toolbar_visible#get in
       let tab = tabbar_visible#get in
-      let ms = Messages.vmessages#visible in
+      let ms = (Messages.vmessages())#visible in
       let fs = is_fullscreen in
       let dc = is_decorated in
       let save_default () =
@@ -453,7 +459,7 @@ class browser window =
         self#menubar_visible#set original.mva_menubar;
         self#toolbar_visible#set original.mva_toolbar;
         self#tabbar_visible#set original.mva_tabbar;
-        Messages.vmessages#set_visible original.mva_messages;
+        (Messages.vmessages())#set_visible original.mva_messages;
         self#set_fullscreen original.mva_fullscreen;
         window#set_decorated original.mva_decorated;
         toolbox#misc#hide();
@@ -461,51 +467,29 @@ class browser window =
       in
       begin
         match view with
-        | `FIRST when maximized_view_action = `NONE ->
-            save_default();
-            let first = (List.assoc `FIRST maximized_view_actions) () in
-            self#menubar_visible#set first.mva_menubar;
-            self#toolbar_visible#set first.mva_toolbar;
-            self#tabbar_visible#set first.mva_tabbar;
-            if Messages.vmessages#visible then (Messages.vmessages#set_visible first.mva_messages);
-            if first.mva_fullscreen then
-              self#set_fullscreen first.mva_fullscreen
-            else begin
-              window#set_decorated first.mva_decorated;
-              if not first.mva_decorated then toolbox#misc#show()
-            end;
-            maximized_view_action <- `FIRST;
         | `SECOND when maximized_view_action = `NONE ->
             save_default();
             let second = (List.assoc `SECOND maximized_view_actions) () in
             self#menubar_visible#set second.mva_menubar;
             self#toolbar_visible#set second.mva_toolbar;
             self#tabbar_visible#set second.mva_tabbar;
-            if Messages.vmessages#visible then (Messages.vmessages#set_visible second.mva_messages);
+            if (Messages.vmessages())#visible then ((Messages.vmessages())#set_visible second.mva_messages);
             if second.mva_fullscreen then
               self#set_fullscreen second.mva_fullscreen
             else
               window#set_decorated second.mva_decorated;
             maximized_view_action <- `SECOND;
-        | `FIRST when maximized_view_action = `SECOND ->
-            reset_default();
-            self#set_maximized_view view
-        | `SECOND when maximized_view_action = `FIRST -> reset_default();
-        | `FIRST when maximized_view_action = `FIRST ->
-            reset_default();
-            self#set_maximized_view `SECOND;
         | `SECOND when maximized_view_action = `SECOND ->
             reset_default();
-            self#set_maximized_view `FIRST;
-        | `NONE when maximized_view_action = `FIRST -> reset_default();
+            self#set_maximized_view `NONE;
         | `NONE when maximized_view_action = `SECOND -> reset_default();
         | `NONE when maximized_view_action = `NONE -> ()
         | _ -> assert false
       end;
       editor#with_current_page (fun p -> p#view#misc#grab_focus())
 
-    method set_fullscreen want_fullscreen =
-      if want_fullscreen && (not is_fullscreen) then begin
+    method set_fullscreen is_fullscreen_request =
+      if is_fullscreen_request && (not is_fullscreen) then begin
         (* pref_max_view_fullscreen = "Prefer fullscreen over maximize window" *)
         let prefer_maximized_window = not Preferences.preferences#get.max_view_prefer_fullscreen in
         if prefer_maximized_window then window#maximize() else window#fullscreen();
@@ -513,20 +497,25 @@ class browser window =
         window_title_menu_icon#misc#show();
         vbox_menu_buttons#misc#show();
         menubar#misc#set_name "oe_menubar";
+        menubar#misc#reparent menubarbox#coerce;
         menubarbox#set_child_packing ~expand:false ~fill:false menubar#coerce;
+        menubarbox#reorder_child menubar#coerce ~pos:1;
+        menubarbox#misc#show();
         toolbox#misc#show();
-      end else if (not want_fullscreen) && is_fullscreen then begin
+      end else if (not is_fullscreen_request) && is_fullscreen then begin
         window_title_menu_icon#misc#hide();
         vbox_menu_buttons#misc#hide();
         menubar#misc#set_name "";
+        menubar#misc#reparent headerbar#coerce;
         menubarbox#set_child_packing ~expand:true ~fill:true menubar#coerce;
+        menubarbox#misc#hide();
         toolbox#misc#hide();
         window#unfullscreen();
         window#unmaximize();
         window#set_decorated true;
       end;
       self#set_title ();
-      is_fullscreen <- want_fullscreen;
+      is_fullscreen <- is_fullscreen_request;
 
     method set_menu_item_nav_history_sensitive () =
       let back, forward, last = editor#location_history_is_empty () in
@@ -536,9 +525,6 @@ class browser window =
         (List.length (Location_history.get_history_forward editor#location_history))
         (Location_history.current_index editor#location_history)
         last;*)
-      (!get_menu_item_nav_history_backward())#misc#set_sensitive (not back);
-      (!get_menu_item_nav_history_forward())#misc#set_sensitive (not forward);
-      (!get_menu_item_nav_history_last())#misc#set_sensitive (not last);
       toolbar#tool_back#misc#set_sensitive (not back);
       toolbar#tool_forward#misc#set_sensitive (not forward);
       toolbar#tool_last_edit_loc#misc#set_sensitive (not last);
@@ -601,13 +587,15 @@ class browser window =
       self#set_menu_item_nav_history_sensitive();
 
     method build_all configs =
-      let tasks = List.map begin fun target ->
-          let cmd, args = Target.create_cmd_line target in
-          let name = sprintf "Build \xC2\xAB%s\xC2\xBB" (Filename.basename target.Target.name) in
-          let task = Task.create ~name ~env:[] ~dir:"" ~cmd ~args () in
-          `COMPILE, task
-        end configs in
-      self#with_current_project (fun _ -> ignore (Task_console.exec_sync ~editor [tasks]))
+      self#with_current_project begin fun proj ->
+        let tasks = List.map begin fun target ->
+            let cmd, args = Target.create_cmd_line target in
+            let name = sprintf "Build \xC2\xAB%s\xC2\xBB" (Filename.basename target.Target.name) in
+            let task = Task.create ~name ~env:[] ~dir:"" ~cmd ~args () in
+            `COMPILE, task
+          end configs in
+        ignore (Task_console.exec_sync ~editor [tasks])
+      end
 
     method quick_info_at_cursor () =
       editor#with_current_page begin fun page ->
@@ -615,25 +603,19 @@ class browser window =
         page#quick_info_at_iter iter
       end
 
-    method create_menu_history dir ~menu =
+    method create_menu_history dir split_button =
       let history = match dir with
         | `BACK -> Location_history.get_history_backward editor#location_history
         | `FORWARD -> Location_history.get_history_forward editor#location_history
       in
       try
-        List.iter begin (*let i = ref 0 in*) fun entry ->
+        history |> List.iter begin fun entry ->
           let label = Location_history.string_of_location entry in
-          let label = if entry.Location_history.kind = `EDIT then label ^ "*" else label in
-          let mi = GMenu.menu_item ~label ~packing:menu#add () in
-          ignore (mi#connect#activate ~callback:(fun () -> self#goto_location (`LOCATION entry)));
-          (*if !i >= 30 then (raise Exit) else (incr i)*)
-        end history;
-        if List.length history = 0 then begin
-          try
-            let sep = List.hd (List.tl menu#all_children) in
-            menu#remove sep
-          with _ -> ()
-        end
+          let alpha = if entry.Location_history.kind = `EDIT then "100%" else "1%" in
+          let markup = sprintf "<span alpha='%s'>%s\u{2004}\u{2002}</span>%s" alpha Icon_set.edit label in
+          split_button#add_entry
+            (Split_button.Item (markup, fun () -> self#goto_location (`LOCATION entry)));
+        end;
       with Exit -> ()
 
     method with_current_project f = match current_project#get with Some p -> f p | _ -> ()
@@ -649,7 +631,7 @@ class browser window =
       self#with_current_project begin fun project ->
         match List.find_opt (fun x -> x.Rconf.default) project.Prj.executables with
         | Some rconf -> f rconf
-        | None when open_dialog -> self#dialog_project_properties ~page_num:2 ()
+        | None when open_dialog -> self#dialog_project_properties ~page_num:"executables" ()
         | _ -> ()
       end
 
@@ -657,10 +639,10 @@ class browser window =
 
     method exit (editor : Editor.editor) () =
       try
-        Preferences.preferences#get.hmessages_width <- Messages.hmessages#position;
-        Preferences.preferences#get.vmessages_height <- Messages.vmessages#position;
-        Preferences.preferences#get.outline_width <- editor#paned#position;
-        ignore(Messages.vmessages#remove_all_tabs());
+        Preferences.preferences#get.hmessages_width <- (Messages.hmessages())#position;
+        Preferences.preferences#get.vmessages_height <- (Messages.vmessages())#position;
+        Preferences.preferences#get.outline_width <- lhpaned#position;
+        ignore((Messages.vmessages())#remove_all_tabs());
         if maximized_view_action = `NONE then (self#set_geometry());
         (*Save geometry*)
         let chan = open_out (Filename.concat App_config.ocamleditor_user_home "geometry") in
@@ -697,273 +679,158 @@ class browser window =
       | Some menu -> menu.Menu_types.menus
       | _ -> assert false
 
-    method private init () =
+    method private connect_window_signals () =
+      membar#connect#toggle ~callback:(fun enabled ->
+          preferences#get.Settings_t.memory_graph <- enabled) |> ignore;
+      opambar#connect#switch_changed ~callback:begin fun switch ->
+        self#with_current_project begin fun proj ->
+          cache_dialog_project_properties <- List.filter (fun (x, _) ->
+              x <> Project.Path.fullname proj) cache_dialog_project_properties;
+          Project.set_ocaml_env proj switch;
+          editor#with_current_page (fun page -> page#compile_buffer()) |> ignore;
+        end
+      end |> ignore;
       window#event#connect#window_state ~callback:begin fun ev ->
         match GdkEvent.WindowState.new_window_state ev with
         | [`MAXIMIZED] when maximized_view_action <> `NONE && not window#decorated ->
             Gmisclib.Idle.add ~prio:300 begin fun () ->
               let alloc = window#misc#allocation in
-              window#resize ~width:alloc.Gtk.width ~height:(alloc.Gtk.height - 2);
+              window#resize ~width:alloc.Gtk.width ~height:(alloc.Gtk.height - 2)
             end;
             false
         | _ -> false
-      end |> ignore;
-      let find_custom_button = Toolbox.populate ~browser:self ~packing:toolbox#pack in
-      let _ = Editor.set_menu_item_nav_history_sensitive := self#set_menu_item_nav_history_sensitive in
-      (* Menubar items *)
+      end |> ignore
+
+    method private create_menubar () =
       let open! Menu_types in
-      let menu_item_view_menubar = ref [] in
-      let menu_item_view_toolbar = ref [] in
-      let menu_item_view_tabbar = ref [] in
-      let menu_item_view_outline = ref [] in
-      let menu_item_view_messages = ref [] in
-      let menu_item_view_hmessages = ref [] in
-      let accel_group = GtkData.AccelGroup.create () in
-      let group = accel_group in
-      let menu_items = Menu.create ~browser:self ~group
-          ~get_menu_item_undo
-          ~get_menu_item_redo
-          ~get_menu_item_nav_history_backward
-          ~get_menu_item_nav_history_forward
-          ~get_menu_item_nav_history_last
-          ~menu_item_view_menubar
-          ~menu_item_view_toolbar
-          ~menu_item_view_tabbar
-          ~menu_item_view_outline
-          ~menu_item_view_messages ~menu_item_view_hmessages () in
+      let group = GtkData.AccelGroup.create () in
+      window#add_accel_group group;
+      let menu_items = Menu.create ~browser:self ~group () in
       menu <- Some menu_items;
-      List.iter menubar#append menu_items.menu_items;
-      (* Update Window menu with files added to the editor *)
-      ignore (editor#connect#add_page ~callback:begin fun page ->
-          begin
-            if outline_visible#get then page#show_outline();
-            match page#file with None -> () | Some file ->
-              let offset = page#initial_offset in
-              let scroll_offset = page#view#get_scroll_top () in
-              self#with_current_project (fun project -> Project.add_file project ~scroll_offset ~offset file);
-          end;
-          Gaux.may menu ~f:begin fun menu ->
-            menu.window_signal_locked <- true;
-            let basename = Filename.basename page#get_filename in
-            let label = sprintf "%s%s" basename (if page#buffer#modified then "*" else "") in
-            let group = menu.window_radio_group in
-            let item = GMenu.radio_menu_item ?group ~active:true
-                ~label ~packing:(menu.window#insert ~pos:menu.window_n_childs) ()
-            in
-            menu.window_n_childs <- menu.window_n_childs + 1;
-            let _ = item#connect#toggled ~callback:begin fun () ->
-                if not menu.window_signal_locked then begin
-                  ignore (editor#open_file ~active:true ~scroll_offset:0 ~offset:0 ?remote:None page#get_filename)
-                end
-              end in
-            menu.window_pages <- (page#misc#get_oid, item) :: menu.window_pages;
-            menu.window_signal_locked <- false;
-            menu.window_radio_group <- Some item#group;
-          end;
-        end);
-      (* Update Window menu with files removed from the editor *)
-      ignore (editor#connect#remove_page ~callback:begin fun page ->
-          self#with_current_project begin fun project ->
-            Project.remove_file project page#get_filename;
-            self#set_title ();
-            Gaux.may menu ~f:begin fun menu ->
-              try
-                let item = List.assoc page#misc#get_oid menu.window_pages in
-                item#destroy();
-                menu.window_pages <- List.remove_assoc page#misc#get_oid menu.window_pages;
-                menu.window_n_childs <- menu.window_n_childs - 1;
-              with Not_found -> ()
-            end;
-          end
-        end);
-      (*  *)
-      ignore (editor#connect#switch_page ~callback:begin fun page ->
-          Gaux.may menu ~f:begin fun menu ->
-            let basename = Filename.basename page#get_filename in
-            ksprintf (Menu.set_label menu.file_rename) "Rename \xC2\xAB%s\xC2\xBB" basename;
-            menu.file_switch#misc#set_sensitive
-              ((basename ^^^ ".ml") || (basename ^^^ ".mli"));
-            ksprintf (Menu.set_label menu.file_close) "Close \xC2\xAB%s\xC2\xBB" basename;
-            ksprintf (Menu.set_label menu.file_close_all) "Close All Except \xC2\xAB%s\xC2\xBB" basename;
-            ksprintf (Menu.set_label menu.file_revert) "Revert to Saved \xC2\xAB%s\xC2\xBB" basename;
-            ksprintf (Menu.set_label menu.file_delete) "Delete \xC2\xAB%s\xC2\xBB" basename;
-            match List.assoc_opt page#misc#get_oid menu.window_pages with
-            | Some item ->ksprintf (Menu.set_label item) "%s" basename
-            | _ -> ()
-          end;
-        end);
-      (* Update Project menu with project history *)
-      ignore (self#connect#project_history_changed ~callback:begin fun history ->
-          Gaux.may menu ~f:begin fun menu ->
-            Gmisclib.Idle.add ~prio:600 begin fun () ->
-              List.iter (fun (_, i) -> menu.project#remove (i :> GMenu.menu_item)) menu.project_history;
-              menu.project_history <- []
-            end;
-            let project_names = List.map (fun x -> x, Filename.chop_extension (Filename.basename x)) history.File_history.content in
-            let project_names = List.sort (fun (_, x1) (_, x2) ->
-                compare (String.lowercase_ascii x1) (String.lowercase_ascii x2)) project_names in
-            List.iter begin fun (filename, label) ->
-              Gmisclib.Idle.add ~prio:600 begin fun () ->
-                let item = GMenu.check_menu_item ~label ~packing:menu.project#add () in
-                item#misc#set_tooltip_text (Filename.dirname filename);
-                ignore (item#connect#after#toggled ~callback:(fun () ->
-                    if not menu.project_history_signal_locked && item#active then (ignore (self#project_open filename))));
-                menu.project_history <- (filename, item) :: menu.project_history;
-              end;
-            end project_names;
-          end
-        end);
+      List.iter menubar#append menu_items.menu_items
 
-      Editor_menu.menu_item_view_menubar := (fun () -> menu_item_view_menubar);
+    method private connect_window_menu () =
+      let open! Menu_types in
+      editor#connect#add_page ~callback:begin fun page ->
+        if sidebar_visible#get then page#outline_view () |> ignore;
+        let@ menu = menu in
+        menu.window_signal_locked <- true;
+        let basename = Filename.basename page#get_filename in
+        let label = sprintf "%s%s" basename (if page#buffer#modified then "*" else "") in
+        let group = menu.window_radio_group in
+        let item = GMenu.radio_menu_item ?group ~active:true
+            ~label ~packing:(menu.window#insert ~pos:menu.window_n_childs) ()
+        in
+        menu.window_n_childs <- menu.window_n_childs + 1;
+        item#connect#toggled ~callback:begin fun () ->
+          if not menu.window_signal_locked then
+            (editor#open_file ~active:true ~offset:0 ?remote:None page#get_filename |> ignore)
+        end |> ignore;
+        menu.window_pages <- (page#misc#get_oid, item) :: menu.window_pages;
+        menu.window_signal_locked <- false;
+        menu.window_radio_group <- Some item#group
+      end |> ignore;
+      editor#connect#remove_page ~callback:begin fun page ->
+        self#with_current_project begin fun project ->
+          self#set_title ();
+          let@ menu = menu in
+          try
+            let item = List.assoc page#misc#get_oid menu.window_pages in
+            item#destroy ();
+            menu.window_pages <- List.remove_assoc page#misc#get_oid menu.window_pages;
+            menu.window_n_childs <- menu.window_n_childs - 1
+          with Not_found -> ()
+        end
+      end |> ignore;
+      editor#connect#switch_page ~callback:begin fun page ->
+        let@ menu = menu in
+        let basename = Filename.basename page#get_filename in
+        let@ item = List.assoc_opt page#misc#get_oid menu.window_pages in
+        ksprintf (Menu.set_label item) "%s" basename
+      end |> ignore
 
-      (* Load current project *)
-      let rec load_current_proj history =
-        match history with [] -> () | filename :: _ ->
-          if Sys.file_exists filename then (ignore (self#project_open filename))
-          else (load_current_proj (List.tl history))
+    method private connect_project_history_menu () =
+      let open! Menu_types in
+      self#connect#project_history_changed ~callback:begin fun history ->
+        let@ menu = menu in
+        Gmisclib.Idle.add ~prio:300 begin fun () ->
+          menu.project_history |> List.iter (fun (_, i) -> menu.project#remove (i :> GMenu.menu_item));
+          menu.project_history <- []
+        end;
+        history.File_history.content
+        |> List.map (fun x -> x, Project.Path.name x)
+        |> List.sort (fun (_, x1) (_, x2) ->
+            compare (String.lowercase_ascii x1) (String.lowercase_ascii x2))
+        |> List.iter begin fun (filename, label) ->
+          Gmisclib.Idle.add ~prio:300 begin fun () ->
+            let item = GMenu.check_menu_item ~label ~packing:menu.project#add () in
+            item#misc#set_tooltip_text (Filename.dirname filename);
+            item#connect#after#toggled ~callback:begin fun () ->
+              if not menu.project_history_signal_locked && item#active then
+                (self#project_open filename |> ignore)
+            end |> ignore;
+            menu.project_history <- (filename, item) :: menu.project_history
+          end
+        end
+      end |> ignore
+
+    method private pack_main_layout () =
+      window#set_titlebar headerbar#coerce;
+      headerbar#pack_start menubar#coerce;
+      vpaned#pack1 lhpaned#coerce;
+      lhpaned#set_position Preferences.preferences#get.outline_width;
+      lhpaned#misc#set_property "wide-handle" (`BOOL true);
+      lhpaned#pack2 ~resize:true ~shrink:true editor#coerce;
+      let vbox = GPack.vbox ~packing:hpaned#add1 () in
+      vbox#pack menubarbox#coerce;
+      vbox#pack toolbar#coerce;
+      vbox#add vpaned#coerce;
+      vbox#pack statusbar#coerce
+
+    method private create_sidebar () =
+      let files_panel = new File_panel.widget ~editor () in
+      let sidebar = GPack.notebook ~tab_pos:`BOTTOM ~show_border:false ~packing:lhpaned#pack1 () in
+      sidebar#insert_page ~pos:0 ~tab_label:(GMisc.label ~text:"Files" ())#coerce files_panel#coerce |> ignore;
+      let outline_box = GPack.vbox () in
+      (* Puts the outline of the current page in the sidebar *)
+      sidebar#insert_page ~pos:1 ~tab_label:(GMisc.label ~text:"Outline" ())#coerce outline_box#coerce |> ignore;
+      let show_current_outline () =
+        List.iter (fun w -> outline_box#remove w) outline_box#children;
+        editor#with_current_page (fun page -> outline_box#add (page#outline_view ())#coerce)
+      in
+      let update_sidebar () =
+        if sidebar_visible#get then (sidebar#misc#show (); show_current_outline ())
+        else sidebar#misc#hide ()
+      in
+      sidebar_visible#connect#changed ~callback:(fun _ -> update_sidebar ()) |> ignore;
+      (* Files tree: follows the current project and the current page *)
+      editor#connect#remove_page ~callback:(fun page -> page#destroy_outline ()) |> ignore;
+      editor#connect#switch_page ~callback:begin fun page ->
+        if sidebar_visible#get then files_panel#reveal page#get_filename
+      end |> ignore;
+      editor#connect#file_saved ~callback:(fun _ -> files_panel#refresh_if_changed ()) |> ignore;
+      current_project#connect#changed ~callback:begin fun project ->
+        files_panel#set_root (Option.map (fun p -> p.Prj.local.Prj.root) project)
+      end |> ignore;
+      sidebar#goto_page 1;
+      (files_panel, show_current_outline, update_sidebar)
+
+    method private load_current_project () =
+      let rec load_current_proj = function
+        | [] -> ()
+        | filename :: rest ->
+            if Sys.file_exists filename then (self#project_open filename |> ignore)
+            else load_current_proj rest
       in
       File_history.read project_history;
-      project_history.File_history.content <- List.filter (fun x -> (x ^^^ Prj.default_extension)) project_history.File_history.content;
+      project_history.File_history.content <-
+        List.filter (fun x -> (x ^^^ Prj.default_extension)) project_history.File_history.content;
       project_history_changed#call project_history;
-      load_current_proj project_history.File_history.content;
+      load_current_proj project_history.File_history.content
 
-      (* Toolbar signals *)
-      toolbar#bind_signals self;
-
-      (*  *)
-      self#set_menu_item_nav_history_sensitive();
-      menubar_visible#connect#changed ~callback:begin fun visible ->
-        if visible then menubarbox#misc#show() else (menubarbox#misc#hide());
-        List.iter begin fun (mi, sign) ->
-          mi#misc#handler_block sign;
-          mi#set_active visible;
-          mi#misc#handler_unblock sign;
-        end !menu_item_view_menubar
-      end |> ignore;
-      toolbar_visible#connect#changed ~callback:begin fun visible ->
-        if visible then toolbar#misc#show_all() else (toolbar#misc#hide());
-        List.iter begin fun (mi, sign) ->
-          mi#misc#handler_block sign;
-          mi#set_active visible;
-          mi#misc#handler_unblock sign;
-        end !menu_item_view_toolbar
-      end |> ignore;
-      tabbar_visible#connect#changed ~callback:begin fun visible ->
-        editor#set_show_tabs visible;
-        List.iter begin fun (mi, sign) ->
-          mi#misc#handler_block sign;
-          mi#set_active visible;
-          mi#misc#handler_unblock sign;
-        end !menu_item_view_tabbar
-      end |> ignore;
-      outline_visible#connect#changed ~callback:begin fun visible ->
-        editor#set_show_outline visible;
-        List.iter begin fun (mi, sign) ->
-          mi#misc#handler_block sign;
-          mi#set_active visible;
-          mi#misc#handler_unblock sign;
-        end !menu_item_view_outline
-      end |> ignore;
-      let update_view_vmessages_items visible =
-        List.iter begin fun (mi, sign) ->
-          toolbar#tool_messages_handler_block ();
-          mi#misc#handler_block sign;
-          mi#set_active visible;
-          toolbar#tool_messages_set_active visible;
-          mi#misc#handler_unblock sign;
-          toolbar#tool_messages_handler_unblock ();
-        end !menu_item_view_messages
-      in
-      Messages.vmessages#connect#visible_changed ~callback:update_view_vmessages_items |> ignore;
-      let update_view_hmessages_items visible =
-        List.iter begin fun (mi, sign) ->
-          toolbar#tool_hmessages_handler_block ();
-          mi#misc#handler_block sign;
-          mi#set_active visible;
-          toolbar#tool_hmessages_set_active visible;
-          mi#misc#handler_unblock sign;
-          toolbar#tool_hmessages_handler_unblock ();
-        end !menu_item_view_hmessages
-      in
-      Messages.hmessages#connect#visible_changed ~callback:update_view_hmessages_items |> ignore;
-
-      (* Editor *)
-      paned#pack1 ~resize:true ~shrink:true editor#coerce;
-      let update_toolbar_save () =
-        let exists_unsaved = List.exists (fun p -> p#view#buffer#modified) editor#pages in
-        Gmisclib.Idle.add ~prio:300 (fun () -> toolbar#tool_save_all#misc#set_sensitive exists_unsaved);
-        Gaux.may (editor#get_page `ACTIVE) ~f:begin fun page ->
-          Gmisclib.Idle.add ~prio:300 (fun () ->
-              toolbar#tool_save#misc#set_sensitive page#buffer#modified);
-          Gmisclib.Idle.add ~prio:300 begin fun () ->
-            let button = find_custom_button `SAVE in
-            Option.iter
-              begin fun button ->
-                button#misc#set_sensitive page#buffer#modified;
-                button#misc#set_state `NORMAL
-              end
-              button
-          end;
-          Gmisclib.Idle.add ~prio:300 begin fun () ->
-            let button = find_custom_button `SAVE_ALL in
-            Option.iter
-              begin fun button ->
-                button#misc#set_sensitive exists_unsaved;
-                button#misc#set_state `NORMAL
-              end
-              button
-          end;
-          Gmisclib.Idle.add ~prio:300 self#set_title;
-        end;
-      in
-      let update_toolbar_undo () =
-        Gaux.may (editor#get_page `ACTIVE) ~f:begin fun page ->
-          let can_undo = (*page#buffer#modified &&*) page#buffer#undo#can_undo in
-          let can_redo = (*page#buffer#modified &&*) page#buffer#undo#can_redo in
-          toolbar#tool_undo#misc#set_sensitive can_undo;
-          toolbar#tool_redo#misc#set_sensitive can_redo;
-          (!get_menu_item_undo())#misc#set_sensitive can_undo;
-          (!get_menu_item_redo())#misc#set_sensitive can_redo;
-        end;
-      in
-      let callback _ =
-        toolbar#update current_project#get;
-        update_toolbar_save();
-        update_toolbar_undo();
-        Gaux.may (editor#get_page `ACTIVE) ~f:(fun _ -> self#set_title ());
-        self#set_menu_item_nav_history_sensitive();
-      in
-      ignore (editor#connect#switch_page ~callback);
-      ignore (editor#connect#remove_page ~callback);
-      ignore (editor#connect#add_page ~callback);
-      ignore (editor#connect#after#changed ~callback:update_toolbar_undo);
-      editor#connect#after#modified_changed ~callback:update_toolbar_save |> ignore;
-      editor#connect#file_saved ~callback:(fun _ -> self#update_git_status()) |> ignore;
-      ignore (editor#connect#file_history_changed ~callback:begin fun fh ->
-          Gaux.may menu ~f:begin fun menu ->
-            let f =
-              if List.length fh.File_history.content > 0
-              then (fun x -> x#misc#show()) else (fun x -> x#misc#hide())
-            in
-            List.iter f [
-              menu.file_recent_select;
-              menu.file_recent_clear;
-              menu.file_recent_sep;
-            ]
-          end;
-        end);
-      ignore (self#connect#switch_project ~callback:begin fun () ->
-          toolbar#update current_project#get;
-          self#set_menu_item_nav_history_sensitive()
-        end);
-      List.iter (fun c -> c#misc#set_sensitive (current_project#get <> None)) toolbar#children;
-      callback();
-      (* Initialize Quick_file_chooser *)
-      let roots = List.map Filename.dirname project_history.File_history.content in
-      Quick_file_chooser.init ~roots ~filter:Dialog_find_file.filter;
-      (* Geometry settings *)
-      let height = ref 700 in
-      let width = ref 1052 in
+    method private restore_geometry update_sidebar =
+      let height = ref 1000 in
+      let width = ref 1600 in
       let pos_x = ref None in
       let pos_y = ref None in
       let is_menubar_visible = ref true in
@@ -977,74 +844,34 @@ class browser window =
           height := int_of_string (input_line chan);
           pos_x := Some (int_of_string (input_line chan));
           pos_y := Some (int_of_string (input_line chan));
-          (try is_menubar_visible := (bool_of_string (input_line chan)) with End_of_file -> ());
-          (try is_tabbar_visible := (bool_of_string (input_line chan)) with End_of_file -> ());
-          (try is_toolbar_visible := (bool_of_string (input_line chan)) with End_of_file -> ());
-          (try is_outline_visible := (bool_of_string (input_line chan)) with End_of_file -> ());
-          close_in chan;
+          let read_flag flag = try flag := bool_of_string (input_line chan) with End_of_file -> () in
+          read_flag is_menubar_visible;
+          read_flag is_tabbar_visible;
+          read_flag is_toolbar_visible;
+          read_flag is_outline_visible;
+          close_in chan
         with _ -> ()
       end;
       self#menubar_visible#set !is_menubar_visible;
       self#toolbar_visible#set !is_toolbar_visible;
       self#tabbar_visible#set !is_tabbar_visible;
-      outline_visible#set !is_outline_visible;
+      sidebar_visible#set !is_outline_visible;
+      update_sidebar ();
       window#resize ~width:!width ~height:!height;
       Gmisclib.Idle.add ~prio:300 begin fun () ->
-        Messages.vmessages#set_position (Preferences.preferences#get.vmessages_height);
+        (Messages.vmessages ())#set_position (Preferences.preferences#get.vmessages_height)
       end;
-      Gmisclib.Idle.add ~prio:300 (fun () -> Messages.hmessages#set_position (Preferences.preferences#get.hmessages_width));
-      ignore (window#event#connect#after#delete ~callback:(fun _ -> self#exit editor (); true));
-      button_menu_exit#connect#clicked ~callback:(fun () -> self#exit editor ()) |> ignore;
+      Gmisclib.Idle.add ~prio:300 (fun () ->
+          (Messages.hmessages ())#set_position (Preferences.preferences#get.hmessages_width))
+
+    method private connect_window_buttons () =
+      window#event#connect#after#delete ~callback:(fun _ -> self#exit editor (); true) |> ignore;
+      button_menu_exit#connect#clicked ~callback:(self#exit editor) |> ignore;
       button_menu_reset#connect#clicked ~callback:(fun () -> self#set_maximized_view `NONE) |> ignore;
-      button_menu_iconify#connect#clicked ~callback:window#iconify |> ignore;
-      (*  *)
-      Ocaml_text.create_shell := self#shell;
-      (* Load custom templates *)
-      begin
-        try Templ.load_custom `user;
-        with Templ.Error (msg, details) ->
-          (Dialog.message ~title:"Warning" ~message:(sprintf "%s\n\n\"%s\"" msg details) `WARNING);
-      end;
-      (*  *)
-      self#set_geometry();
-      window#add_accel_group accel_group;
-      (* Listen for launcher *)
-      let launcher_list = App_config.launcher_filename in
-      let id_timeout = ref None in
-      let check_launcher () =
-        if Sys.file_exists launcher_list then begin
-          let text = File_util.read launcher_list in
-          let filenames = Str.split (Utils.regexp "\n") (Buffer.contents text) in
-          let filenames = List.map String.trim filenames in
-          let filenames = Utils.ListExt.remove_dupl filenames in
-          List.iter begin fun filename ->
-            editor#open_file ~active:true ~scroll_offset:0 ~offset:0 filename |> ignore;
-          end filenames;
-          let mv = maximized_view_action in
-          window#set_modal true;
-          window#present();
-          if Sys.file_exists launcher_list then Sys.remove launcher_list;
-          window#set_modal false;
-          self#set_maximized_view mv;
-          self#set_maximized_view mv;
-        end;
-      in
-      window#event#connect#focus_out ~callback:begin fun _ ->
-        Timeout.destroy tout_low_prio;
-        id_timeout := Some (GMain.Timeout.add ~ms:300 ~callback:begin fun () ->
-            check_launcher();
-            true
-          end);
-        false
-      end |> ignore;
-      window#event#connect#focus_in ~callback:begin fun _ ->
-        self#set_title();
-        self#update_git_status();
-        Timeout.start tout_low_prio;
-        (match !id_timeout with Some id -> GMain.Timeout.remove id | _ -> ());
-        false
-      end |> ignore;
-      (* Key sequences ("chords") *)
+      button_menu_iconify#connect#clicked ~callback:window#iconify |> ignore
+
+    (* Key sequences ("chords"). [timeout_name] is the calling __FUNCTION__. *)
+    method private connect_key_sequences timeout_name =
       window#event#connect#key_press ~callback:begin fun ev ->
         let keyval = GdkEvent.Key.keyval ev in
         let state = GdkEvent.Key.state ev in
@@ -1057,14 +884,15 @@ class browser window =
               ~show:true ()
           in
           let ms = 5000 in
-          statusbar#flash_message ~delay:ms "Ctrl+K was pressed. Waiting for a second key...";
-          GMain.Timeout.add ~ms ~callback:(fun () -> window#destroy(); false) |> ignore;
+          (* TODO: Lablgtk3 issue, flash_message *)
+          (*statusbar#flash_message ~delay:ms "Ctrl+K was pressed. Waiting for a second key...";*)
+          Gmisclib.Timeout.add timeout_name ~ms ~callback:(fun () -> window#destroy (); false) |> ignore;
           window#event#connect#key_press ~callback:begin fun ev ->
             let state = GdkEvent.Key.state ev in
             let keyval = GdkEvent.Key.keyval ev in
             let result =
               if state = [`CONTROL] && keyval = GdkKeysyms._c then begin
-                editor#with_current_page (fun page -> ignore (page#ocaml_view#toggle_comment false));
+                editor#with_current_page (fun page -> page#ocaml_view#toggle_comment false |> ignore);
                 true
               end else if keyval = GdkKeysyms._0 then begin
                 editor#with_current_page Margin_fold.collapse_to_definitions;
@@ -1072,36 +900,178 @@ class browser window =
               end else if keyval = GdkKeysyms._j then begin
                 editor#with_current_page Margin_fold.expand_all;
                 true
-              end else if keyval = GdkKeysyms._Escape then begin
-                self#set_maximized_view `NONE;
-                true
               end else false
             in
-            statusbar#flash_message ~delay:ms "";
+            (* TODO: Lablgtk3 issue, flash_message *)
+            (*statusbar#flash_message ~delay:ms "";*)
             window#destroy ();
             result
           end |> ignore;
           true
-        end else false
-      end |> ignore;
-      (*  *)
-      check_launcher()
+        end else if keyval = GdkKeysyms._Escape && editor#dismiss_popups () then
+          true (* The popups cannot take the focus, so Escape is handled here *)
+        else false
+      end |> ignore
 
-    method connect = new signals ~startup ~switch_project ~project_history_changed
+    method private init () =
+      Option.iter (fun hpaned -> window#add hpaned#coerce) !Messages.hpaned;
+      self#connect_window_signals ();
+      let find_custom_button = Toolbox.populate ~browser:self ~packing:toolbox#pack in
+      Editor.set_menu_item_nav_history_sensitive := self#set_menu_item_nav_history_sensitive;
+      (* Menubar items *)
+      self#create_menubar ();
+      (* Update Window menu with files added to / removed from the editor *)
+      self#connect_window_menu ();
+      (* Update Project menu with project history *)
+      self#connect_project_history_menu ();
+      let menu_item_view_menubar = ref [] in
+      Editor_menu.menu_item_view_menubar := (fun () -> menu_item_view_menubar);
+      (* Main Layout *)
+      self#pack_main_layout ();
+      let files_panel, show_current_outline, update_sidebar = self#create_sidebar () in
+      (* Load current project *)
+      self#load_current_project ();
+      (* Toolbar signals *)
+      toolbar#bind_signals self;
+      self#set_menu_item_nav_history_sensitive ();
+      (* View signals *)
+      menubar_visible#connect#changed ~callback:begin fun visible ->
+        if visible then menubarbox#misc#show () else (menubarbox#misc#hide ());
+        List.iter begin fun (mi, sign) ->
+          mi#misc#handler_block sign;
+          mi#set_active visible;
+          mi#misc#handler_unblock sign
+        end !menu_item_view_menubar
+      end |> ignore;
+      toolbar_visible#connect#changed ~callback:begin fun visible ->
+        if visible then toolbar#misc#show_all () else (toolbar#misc#hide ())
+      end |> ignore;
+      tabbar_visible#connect#changed ~callback:(editor#set_show_tabs) |> ignore;
+      let update_view_vmessages_items visible =
+        toolbar#tool_messages_handler_block ();
+        toolbar#tool_messages_set_active visible;
+        toolbar#tool_messages_handler_unblock ();
+      in
+      (Messages.vmessages ())#connect#visible_changed ~callback:update_view_vmessages_items |> ignore;
+      let update_view_hmessages_items visible =
+        toolbar#tool_hmessages_handler_block ();
+        toolbar#tool_hmessages_set_active visible;
+        toolbar#tool_hmessages_handler_unblock ()
+      in
+      (Messages.hmessages ())#connect#visible_changed ~callback:update_view_hmessages_items |> ignore;
+      (* Editor: toolbar and title follow the editor state *)
+      let update_toolbar_save () =
+        let idle = Gmisclib.Idle.add ~prio:300 in
+        toolbar#tool_save_all;
+        let set_custom_button_sensitive kind sensitive =
+          idle begin fun () ->
+            find_custom_button kind
+            |> Option.iter begin fun button ->
+              button#misc#set_sensitive (sensitive ());
+              (*button#misc#set_state `NORMAL*)     (* TODO: Lablgtk3 issue *)
+            end
+          end
+        in
+        let exists_unsaved = List.exists (fun p -> p#view#buffer#modified) editor#pages in
+        idle (fun () -> toolbar#tool_save_all#misc#set_sensitive exists_unsaved);
+        let@ page = editor#get_page `ACTIVE in
+        idle (fun () -> toolbar#tool_save#misc#set_sensitive page#buffer#modified);
+        set_custom_button_sensitive `SAVE (fun () -> page#buffer#modified);
+        set_custom_button_sensitive `SAVE_ALL (fun () -> exists_unsaved);
+        idle self#set_title
+      in
+      let update_toolbar_undo () =
+        let@ page = editor#get_page `ACTIVE in
+        let can_undo = (*page#buffer#modified &&*) page#buffer#undo#can_undo in
+        let can_redo = (*page#buffer#modified &&*) page#buffer#undo#can_redo in
+        toolbar#tool_undo#misc#set_sensitive can_undo;
+        toolbar#tool_redo#misc#set_sensitive can_redo
+      in
+      let callback _ =
+        toolbar#update current_project#get;
+        if sidebar_visible#get then show_current_outline ();
+        update_toolbar_save ();
+        update_toolbar_undo ();
+        self#set_menu_item_nav_history_sensitive ();
+        (editor#get_page `ACTIVE) |> Option.iter (fun _ -> self#set_title ());
+      in
+      editor#connect#switch_page ~callback |> ignore;
+      editor#connect#remove_page ~callback |> ignore;
+      editor#connect#add_page ~callback |> ignore;
+      editor#connect#after#changed ~callback:update_toolbar_undo |> ignore;
+      editor#connect#after#modified_changed ~callback:update_toolbar_save |> ignore;
+      editor#connect#file_saved ~callback:begin fun _ ->
+        self#update_git_status ();
+        current_project#get |> Option.iter Names.update_all
+      end |> ignore;
+      self#connect#project_opened ~callback:begin fun _ ->
+        toolbar#update current_project#get;
+        self#set_menu_item_nav_history_sensitive ()
+      end |> ignore;
+      toolbar#children |> List.iter (fun c -> c#misc#set_sensitive (current_project#get <> None));
+      callback ();
+      (* Initialize Quick_file_chooser *)
+      let roots = List.map Filename.dirname project_history.File_history.content in
+      Quick_file_chooser.init ~roots ~filter:Dialog_find_file.filter;
+      (* Geometry settings *)
+      self#restore_geometry update_sidebar;
+      self#connect_window_buttons ();
+      Ocaml_text.create_shell := self#shell;
+      (* Load custom templates *)
+      begin
+        try Templ.load_custom `user
+        with Templ.Error (msg, details) ->
+          Dialog.message ~title:"Warning" ~message:(sprintf "%s\n\n\"%s\"" msg details) `WARNING
+      end;
+      self#set_geometry ();
+      window#event#connect#focus_in ~callback:begin fun _ ->
+        self#set_title ();
+        self#update_git_status ();
+        files_panel#refresh_if_changed ();
+        false
+      end |> ignore;
+      self#connect_key_sequences __FUNCTION__;
+      (* A popup must not outlive the page it refers to *)
+      editor#connect#switch_page ~callback:(fun _ -> editor#dismiss_popups () |> ignore) |> ignore
+
+    method connect = new signals ~startup ~project_history_changed ~project_opened ~project_closed
+
+    method private connect_project_opened () =
+      self#connect#project_opened ~callback:begin fun () ->
+        self#update_git_status();
+        self#with_current_project (fun proj ->
+            Names.update_all proj;
+            opambar#set_switch (if proj.local.opam_switch = "" then None else Some proj.local.opam_switch));
+      end |> ignore;
+
+    method private connect_project_closed () =
+      self#connect#project_closed ~callback:begin fun () ->
+        editor#set_history_switch_page_locked true;
+        editor#close_all ();
+        editor#set_history_switch_page_locked false;
+        self#update_git_status();
+        opambar#set_switch None;
+      end |> ignore;
 
     initializer
+      self#connect_project_opened ();
+      self#connect_project_closed ();
       self#connect#startup ~callback:self#init |> ignore;
 
   end
 
 and startup () = object inherit [unit] signal () end
-and switch_project () = object inherit [unit] signal () end
 and project_history_changed () = object inherit [File_history.t] signal () end
-and signals ~startup ~switch_project ~project_history_changed =
+and project_opened () = object inherit [unit] signal () end
+and project_closed () = object inherit [unit] signal () end
+and signals ~startup ~project_history_changed ~project_opened ~project_closed =
   object
-    inherit ml_signals [startup#disconnect; switch_project#disconnect; project_history_changed#disconnect ]
+    inherit ml_signals [
+        startup#disconnect; project_history_changed#disconnect;
+        project_opened#disconnect; project_closed#disconnect ]
     method startup = startup#connect ~after
-    method switch_project = switch_project#connect ~after
+    method project_opened = project_opened#connect ~after
+    method project_closed = project_closed#connect ~after
     method project_history_changed = project_history_changed#connect ~after
   end
 
@@ -1117,24 +1087,51 @@ let create window =
 let splashscreen () =
   let pref = Preferences.preferences#get in
   if pref.splashscreen_enabled then begin
-    let decorated = false in
-    let pixbuf = ??? Icons.logo in
-    let image = GMisc.image ~pixbuf () in
+    let file = Filename.temp_file "splash" ".png" in
+    let image =
+      let png = !Splashscreen.data |> String.to_bytes in
+      Out_channel.with_open_bin file (fun oc -> Out_channel.output_bytes oc png);
+      GMisc.image ~file ()
+    in
+    let width = GdkPixbuf.get_width image#pixbuf in
+    let height = GdkPixbuf.get_height image#pixbuf in
     let window = GWindow.window
+        ~width ~height
         ~title:About.program_name
         ~type_hint:`SPLASHSCREEN
-        ~position:`CENTER_ALWAYS
-        ~border_width:(if decorated then 0 else 1)
+        ~position:`CENTER_ON_PARENT
+        ~modal:false
+        ~border_width:1
         ~focus_on_map:true
-        ~decorated
+        ~decorated:false
         ~resizable:false
         ~urgency_hint:false
         ~show:false ()
     in
-    window#misc#modify_bg [`NORMAL, `NAME (if decorated then "#ffffff" else "#c0c0c0")];
-    window#add image#coerce;
+    let overlay = GBin.overlay ~packing:window#add () in
+    let info = GMisc.label ~xalign:0.5 ~markup:"" () in
+    overlay#add_overlay image#coerce;
+    overlay#add_overlay info#coerce;
+
+    info#set_margin_top 190;
+    info#set_margin_left 120;
+    info#set_angle 24.5;
+    info#set_label
+      (sprintf "<span font='Futurismo 10' color='#ca4425'>%s</span>\n<span font='OCamlEditor 6' color='#f5ddb7'>version %s</span>"
+         About.program_name About.version);
+
+    (*info#set_margin_top 350;
+      info#set_margin_left 300;
+      info#set_label (* f5ddb7 *)
+      (sprintf "<span font='OCamlEditor 8' color='#000000'>%s</span> <span font='OCamlEditor 6' color='#000000'>version %s</span>"
+         About.program_name version);*)
+
+    window#misc#modify_bg [`NORMAL, `NAME "#c0c0c0"];
     window#set_skip_pager_hint true;
     window#set_skip_taskbar_hint true;
+    window#misc#connect#destroy ~callback:begin fun () ->
+      if Sys.file_exists file then Sys.remove file
+    end |> ignore;
     Some window
   end else None
 

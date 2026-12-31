@@ -24,18 +24,18 @@
 let redirect_stderr = " 2>/dev/null"
 
 (** get_command_output *)
-let get_command_output command =
-  let ch = Unix.open_process_in command in
+let get_command_output ?(env=Unix.environment()) command =
+  let (ch, _, _) as channels = Unix.open_process_full command env in
   set_binary_mode_in ch false;
   let output = ref [] in
   try
     while true do output := (input_line ch) :: !output done;
     assert false
   with End_of_file -> begin
-      ignore (Unix.close_process_in ch);
+      ignore (Unix.close_process_full channels);
       List.rev !output
     end | e -> begin
-      ignore (Unix.close_process_in ch);
+      ignore (Unix.close_process_full channels);
       raise e
     end
 

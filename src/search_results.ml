@@ -25,6 +25,11 @@ open Utils
 module ColorOps = Color
 open Merlin_j
 
+module Log = Common.Log.Make(struct let prefix = __MODULE__ end)
+let _ =
+  Log.set_print_timestamp true;
+  Log.set_verbosity `DEBUG
+
 type t = {
   filename          : string;
   real_filename     : string;
@@ -33,8 +38,8 @@ type t = {
 }
 
 and locations =
-  | Offset of (GdkPixbuf.pixbuf option * Merlin_j.range) list
-  | Mark of (GdkPixbuf.pixbuf option * GText.buffer * Gtk.text_mark * Gtk.text_mark) list
+  | Offset of (string option * Merlin_j.range) list
+  | Mark of (string option * GText.buffer * Gtk.text_mark * Gtk.text_mark) list
 
 let count_locations {locations; _} =
   match locations with
@@ -56,37 +61,36 @@ class widget ~editor(* : Editor.editor)*) ?packing () =
   let vbox              = GPack.vbox ?packing () in
   let paned             = GPack.paned `HORIZONTAL ~packing:vbox#add () in
   (* Toolbar *)
-  let toolbar           = GButton.toolbar ~style:`ICONS ~orientation:`HORIZONTAL ~packing:vbox#pack () in
-  let _                 = toolbar#set_icon_size `MENU in
+  let toolbar           = GButton.toolbar ~orientation:`HORIZONTAL ~packing:vbox#pack () in
   let button_stop       = GButton.tool_button ~packing:toolbar#insert () in
-  let _                 = button_stop#set_label_widget (Gtk_util.label_icon ~color:"red" "\u{f04d}")#coerce in
+  let _                 = button_stop#set_label_widget (Gtk_util.label_icon ~color:"red" Icon_set.search_stop)#coerce in
   let _                 = GButton.separator_tool_item ~packing:toolbar#insert () in
   let button_prev_file  = GButton.tool_button ~packing:toolbar#insert () in
   let _                 = button_prev_file#misc#set_tooltip_text "Previous file" in
-  let _                 = button_prev_file#set_label_widget (Gtk_util.label_icon "\u{ea9b}")#coerce in
+  let _                 = button_prev_file#set_label_widget (Gtk_util.label_icon Icon_set.search_prev_page)#coerce in
   let button_prev_line  = GButton.tool_button ~packing:toolbar#insert () in
   let _                 = button_prev_line#misc#set_tooltip_text "Previous line" in
-  let _                 = button_prev_line#set_label_widget (Gtk_util.label_icon "\u{eab5}")#coerce in
+  let _                 = button_prev_line#set_label_widget (Gtk_util.label_icon Icon_set.search_prev_line)#coerce in
   let button_next_line  = GButton.tool_button ~packing:toolbar#insert () in
   let _                 = button_next_line#misc#set_tooltip_text "Next line" in
-  let _                 = button_next_line#set_label_widget (Gtk_util.label_icon "\u{eab6}")#coerce in
+  let _                 = button_next_line#set_label_widget (Gtk_util.label_icon Icon_set.search_next_line)#coerce in
   let button_next_file  = GButton.tool_button ~packing:toolbar#insert () in
   let _                 = button_next_file#misc#set_tooltip_text "Next file" in
-  let _                 = button_next_file#set_label_widget (Gtk_util.label_icon "\u{ea9c}")#coerce in
+  let _                 = button_next_file#set_label_widget (Gtk_util.label_icon Icon_set.search_next_page)#coerce in
   let _                 = GButton.separator_tool_item ~packing:toolbar#insert () in
   let button_remove     = GButton.tool_button ~packing:toolbar#insert () in
   let _                 = button_remove#misc#set_tooltip_text "Remove entry" in
-  let _                 = button_remove#set_label_widget (Gtk_util.label_icon "\u{eb3b}")#coerce in
+  let _                 = button_remove#set_label_widget (Gtk_util.label_icon Icon_set.search_remove)#coerce in
   let _                 = GButton.separator_tool_item ~packing:toolbar#insert () in
   let button_restart    = GButton.tool_button ~packing:toolbar#insert () in
   let _                 = button_restart#misc#set_tooltip_text "Repeat current search" in
-  let _                 = button_restart#set_label_widget (Gtk_util.label_icon "\u{eb37}")#coerce in
+  let _                 = button_restart#set_label_widget (Gtk_util.label_icon Icon_set.search_repeat)#coerce in
   let button_new_search = GButton.tool_button ~packing:toolbar#insert () in
   let _                 = button_new_search#misc#set_tooltip_text "New search" in
-  let _                 = button_new_search#set_label_widget (Gtk_util.label_icon "\u{f422}")#coerce in
+  let _                 = button_new_search#set_label_widget (Gtk_util.label_icon Icon_set.search_new)#coerce in
   let _                 = GButton.separator_tool_item ~packing:toolbar#insert () in
   let button_detach     = GButton.tool_button ~label:"Detach" ~packing:toolbar#insert () in
-  let _                 = button_detach#set_label_widget (Gtk_util.label_icon "\u{eb23}")#coerce in
+  let _                 = button_detach#set_label_widget (Gtk_util.label_icon Icon_set.detach_window)#coerce in
   let _                 = GButton.separator_tool_item ~packing:toolbar#insert () in
   let item_message      = GButton.tool_item ~packing:toolbar#insert () in
   let label_message     = GMisc.label ~markup:"" ~packing:item_message#add () in
@@ -105,7 +109,6 @@ class widget ~editor(* : Editor.editor)*) ?packing () =
   let model_files       = GTree.list_store cols in
   let view_files        = GTree.view ~model:model_files ~headers_clickable:true ~packing:lsw#add () in
   let _                 = view_files#misc#set_property "enable-grid-lines" (`INT 3) in
-  let _                 = Gaux.may !Gtk_theme.find_text_output_font_condensed ~f:view_files#misc#modify_font_by_name in
   let renderer          = GTree.cell_renderer_text [(*`STRETCH `CONDENSED*) `YPAD 0] in
   let vc_file           = GTree.view_column ~title:"File" ~renderer:(renderer, ["text", col_file]) () in
   let vc_hits           = GTree.view_column ~title:"Hits" ~renderer:(renderer, ["text", col_hits]) () in
@@ -124,7 +127,7 @@ class widget ~editor(* : Editor.editor)*) ?packing () =
   let pref              = preferences#get in
   let editor_bg_color_user = ?? (pref.Settings_j.editor_bg_color_user) in
   let cols              = new GTree.column_list in
-  let col_pixbuf        = cols#add ((Gobject.Data.gobject_option : (GdkPixbuf.pixbuf option) Gobject.data_conv)) in
+  let col_icon          = cols#add Gobject.Data.string_option in
   let col_markup        = cols#add Gobject.Data.string in
   let col_line_num      = cols#add Gobject.Data.int in
   let col_matches_num   = cols#add Gobject.Data.string_option in
@@ -135,23 +138,22 @@ class widget ~editor(* : Editor.editor)*) ?packing () =
   let renderer          = GTree.cell_renderer_text [`YPAD 0; `XPAD 0; `XALIGN 1.0; `CELL_BACKGROUND editor_bg_color_user] in
   let renderer_matches_num = GTree.cell_renderer_text [`YPAD 0; `XPAD 0; `XALIGN 0.5; `SCALE `SMALL; `CELL_BACKGROUND editor_bg_color_user] in
   let renderer_markup   = GTree.cell_renderer_text [`YPAD 2; `XPAD 0; `CELL_BACKGROUND editor_bg_color_user ] in
-  let renderer_pixbuf   = GTree.cell_renderer_pixbuf [`YPAD 0; `XPAD 0; `CELL_BACKGROUND editor_bg_color_user] in
+  let renderer_pixbuf   = GTree.cell_renderer_text [`FAMILY "OCamlEditor"; `YPAD 0; `XPAD 0; `CELL_BACKGROUND editor_bg_color_user] in
   let vc_line_num       = GTree.view_column ~title:"" () in
   let _                 = vc_line_num#pack ~expand:false renderer_pixbuf in
   let _                 = vc_line_num#pack ~expand:false renderer_matches_num in
   let _                 = vc_line_num#pack ~expand:true renderer in
-  let _                 = vc_line_num#add_attribute renderer_pixbuf "pixbuf" col_pixbuf in
+  let _                 = vc_line_num#add_attribute renderer_pixbuf "text" col_icon in
   let _                 = vc_line_num#add_attribute renderer_matches_num "markup" col_matches_num in
   let _                 = vc_line_num#add_attribute renderer "markup" col_line_num in
   let vc_markup         = GTree.view_column ~title:"" ~renderer:(renderer_markup, ["markup", col_markup]) () in
   let _                 = view_lines#append_column vc_line_num in
   let _                 = view_lines#append_column vc_markup in
   (*  *)
-  let _                 = view_lines#misc#modify_bg [ `NORMAL, `NAME editor_bg_color_user ] in
-  let _                 = view_lines#misc#modify_base [
+  let _                 = view_lines#misc#modify_bg [
       `NORMAL,   `NAME editor_bg_color_user;
-      `SELECTED, `COLOR (Preferences.editor_tag_bg_color "highlight_current_line");
-      `ACTIVE,   `COLOR (Preferences.editor_tag_bg_color "highlight_current_line");
+      `SELECTED, `COLOR (Preferences.editor_tag_bg_color "current_line_highlight");
+      `ACTIVE,   `COLOR (Preferences.editor_tag_bg_color "current_line_highlight");
     ] in
   let _                 = view_lines#misc#modify_text [
       `SELECTED, `COLOR (Preferences.editor_tag_color "lident");
@@ -172,6 +174,7 @@ class widget ~editor(* : Editor.editor)*) ?packing () =
     val mutable signal_lines_selection_changed = None
 
     initializer
+      toolbar#misc#style_context#add_class "search-results-toolbar";
       ignore (button_detach#connect#clicked ~callback:(fun () -> self#detach button_detach));
       ignore (button_remove#connect#clicked ~callback:self#remove_entry);
       ignore (button_stop#connect#clicked ~callback:(fun () -> canceled <- true));
@@ -296,7 +299,7 @@ class widget ~editor(* : Editor.editor)*) ?packing () =
                     let lnum = iter#line + 1 in
                     if List.mem_assoc lnum acc then acc else
                       let start = iter#set_line_index 0 in
-                      let stop = iter#forward_to_line_end in
+                      let stop = iter#forward_to_line_end in (* TODO crashed here (forward_to_line_end) *)
                       let text = buffer#get_text ~start ~stop () in
                       (lnum, text) :: acc
                   end [] locs)
@@ -314,7 +317,7 @@ class widget ~editor(* : Editor.editor)*) ?packing () =
         end lines
       in
       let parse = Lexical_markup.parse Preferences.preferences#get in
-      List.iter begin fun (lnum, line, line_locs) ->
+      locations_in_lines |> List.iter begin fun (lnum, line, line_locs) ->
         (*Printf.printf "%d: %s\n%!" lnum line;*)
         let ranges = ranges_of_locations line_locs in
         let markup = parse ~highlights:ranges line in
@@ -326,13 +329,13 @@ class widget ~editor(* : Editor.editor)*) ?packing () =
         in
         let row = model_lines#append () in
         model_lines#set ~row ~column:col_locations line_locs;
-        model_lines#set ~row ~column:col_pixbuf pixbuf;
+        model_lines#set ~row ~column:col_icon pixbuf;
         model_lines#set ~row ~column:col_line_num lnum;
         model_lines#set ~row ~column:col_markup markup;
         let len = match line_locs with Offset x -> List.length x | Mark x -> List.length x in
         if len > 1 then model_lines#set ~row ~column:col_matches_num
             (Some (String.concat "" ["<i>"; (string_of_int len); "</i>"]))
-      end locations_in_lines;
+      end;
       List.length locations_in_lines
 
     method private lines_selection_changed ?(focus=false) () =
@@ -354,25 +357,31 @@ class widget ~editor(* : Editor.editor)*) ?packing () =
                         match line_locs with
                         | Offset _ ->
                             entry.locations <- self#create_marks ~buffer:buffer#as_gtext_buffer ~locations:entry.locations;
+                            signal_lines_selection_changed |> Option.iter view_lines#selection#misc#handler_block;
                             model_lines#clear();
                             ignore (self#set_locations entry);
+                            signal_lines_selection_changed |> Option.iter view_lines#selection#misc#handler_unblock;
                             view_lines#selection#select_path path;
                         | Mark ((_, buffer, mark_start, mark_stop) :: _) ->
-                            let start = buffer#get_iter (`MARK mark_start) in
-                            let stop = buffer#get_iter (`MARK mark_stop) in
                             let old = page#view#options#mark_occurrences in
                             page#view#options#set_mark_occurrences (false, false, "");
-                            buffer#select_range start stop;
-                            page#ocaml_view#scroll_lazy start;
-                            editor#goto_view page#view;
-                            page#view#options#set_mark_occurrences old;
-                            if focus then page#view#misc#grab_focus()
+                            let is_deleted = GtkText.Mark.get_deleted mark_start in
+                            if not is_deleted then begin
+                              let start = buffer#get_iter (`MARK mark_start) in
+                              let stop = buffer#get_iter (`MARK mark_stop) in
+                              buffer#select_range start stop;
+                              page#ocaml_view#scroll_aligned start;
+                              editor#goto_view page#view;
+                              page#view#options#set_mark_occurrences old;
+                              if focus then page#view#misc#grab_focus()
+                            end else
+                              Printf.eprintf "%s\n%!" (Printexc.raw_backtrace_to_string (Printexc.get_callstack 15));
                         | Mark _ -> assert false
                       end
                   | _ -> ()
                 end
             | _ ->
-                ignore (editor#open_file ~active:false ~scroll_offset:0 ~offset:0 ?remote:None filename);
+                ignore (editor#open_file ~active:false ~offset:0 ?remote:None filename);
                 self#lines_selection_changed()
           end;
       | _ -> ()
@@ -386,6 +395,58 @@ class widget ~editor(* : Editor.editor)*) ?packing () =
               if range.start.col >= 0 && range.stop.col >= 0 then begin
                 let start = buffer#get_iter (`LINECHAR (range.start.line - 1, range.start.col)) in
                 let start = buffer#get_iter (`OFFSET start#offset) in
+                (* TODO Crashed here
+                   (gdb) bt
+                   #0  0x00007f36a919e7b7 in g_log_structured_array () at /lib/x86_64-linux-gnu/libglib-2.0.so.0
+                   #1  0x00007f36a919ebde in g_log_default_handler () at /lib/x86_64-linux-gnu/libglib-2.0.so.0
+                   #2  0x00007f36a919ee47 in g_logv () at /lib/x86_64-linux-gnu/libglib-2.0.so.0
+                   #3  0x00007f36a919f0df in g_log () at /lib/x86_64-linux-gnu/libglib-2.0.so.0
+                   #4  0x00007f36a95db1be in  () at /lib/x86_64-linux-gnu/libgtk-x11-2.0.so.0
+                   #5  0x00007f36a95e07c2 in  () at /lib/x86_64-linux-gnu/libgtk-x11-2.0.so.0
+                   #6  0x0000563cb56525aa in ml_gtk_text_buffer_get_iter_at_line_offset ()
+                   #7  0x0000563cb5699e2b in <signal handler called> ()
+                   #8  0x0000563cb555af89 in camlGText.fun_5389 ()
+                   #9  0x0000563cb5099a19 in camlSearch_results.fun_3850 () at search_results.ml:389
+                   #10 0x0000563cb55d4a5d in camlStdlib__List.map_333 () at list.ml:86
+                   #11 0x0000563cb5091c30 in camlSearch_results.fun_3848 () at search_results.ml:384
+                   #12 0x0000563cb5092364 in camlSearch_results.fun_inner_3840 () at search_results.ml:356
+                   #13 0x0000563cb54dad33 in camlGtkSignal.safe_call_inner_803 ()
+                   #14 0x0000563cb54dbee8 in camlGtkSignal.callback_657 ()
+                   #15 0x0000563cb5699f00 in <signal handler called> ()
+                   #16 0x0000563cb5673a30 in caml_callback_exn (closure=<optimized out>, arg=<optimized out>) at runtime/callback.c:208
+                   #17 0x0000563cb56469d4 in marshal_core ()
+                   #18 0x0000563cb5646a7c in marshal ()
+                   #19 0x00007f36a92923b0 in g_closure_invoke () at /lib/x86_64-linux-gnu/libgobject-2.0.so.0
+                   #20 0x00007f36a92a5076 in  () at /lib/x86_64-linux-gnu/libgobject-2.0.so.0
+                   #21 0x00007f36a92abbf5 in g_signal_emit_valist () at /lib/x86_64-linux-gnu/libgobject-2.0.so.0
+                   #22 0x00007f36a92abdbf in g_signal_emit () at /lib/x86_64-linux-gnu/libgobject-2.0.so.0
+                   #23 0x00007f36a9636eab in  () at /lib/x86_64-linux-gnu/libgtk-x11-2.0.so.0
+                   #24 0x00007f36a963b03d in  () at /lib/x86_64-linux-gnu/libgtk-x11-2.0.so.0
+                   #25 0x00007f36a95374c7 in  () at /lib/x86_64-linux-gnu/libgtk-x11-2.0.so.0
+                   #26 0x00007f36a92923b0 in g_closure_invoke () at /lib/x86_64-linux-gnu/libgobject-2.0.so.0
+                   #27 0x00007f36a92a51a5 in  () at /lib/x86_64-linux-gnu/libgobject-2.0.so.0
+                   #28 0x00007f36a92ab42d in g_signal_emit_valist () at /lib/x86_64-linux-gnu/libgobject-2.0.so.0
+                   #29 0x00007f36a92abdbf in g_signal_emit () at /lib/x86_64-linux-gnu/libgobject-2.0.so.0
+                   #30 0x00007f36a9655434 in  () at /lib/x86_64-linux-gnu/libgtk-x11-2.0.so.0
+                   #31 0x00007f36a9535b14 in gtk_propagate_event () at /lib/x86_64-linux-gnu/libgtk-x11-2.0.so.0
+                   #32 0x00007f36a9535f7b in gtk_main_do_event () at /lib/x86_64-linux-gnu/libgtk-x11-2.0.so.0
+                   #33 0x00007f36a93a42ac in  () at /lib/x86_64-linux-gnu/libgdk-x11-2.0.so.0
+                   #34 0x00007f36a9197789 in g_main_context_dispatch () at /lib/x86_64-linux-gnu/libglib-2.0.so.0
+                   #35 0x00007f36a9197a18 in  () at /lib/x86_64-linux-gnu/libglib-2.0.so.0
+                   #36 0x00007f36a9197aac in g_main_context_iteration () at /lib/x86_64-linux-gnu/libglib-2.0.so.0
+                   #37 0x0000563cb56459f8 in ml_g_main_iteration ()
+                   #38 0x0000563cb5699e2b in <signal handler called> ()
+                   #39 0x0000563cb54c10b7 in camlGtkThread.thread_main_real_569 ()
+                   #40 0x0000563cb5612dc5 in camlStdlib__Printexc.print_454 () at printexc.ml:88
+                   #41 0x0000563cb4f0c899 in camlOcamleditor.entry () at ocamleditor.ml:151
+                   #42 0x0000563cb4f00af7 in caml_program ()
+                   #43 0x0000563cb5699f00 in <signal handler called> ()
+                   #44 0x0000563cb56998ad in caml_startup_common (pooling=<optimized out>, argv=0x7ffe6f43f5a8) at runtime/startup_nat.c:127
+                   #45 caml_startup_common (argv=0x7ffe6f43f5a8, pooling=<optimized out>) at runtime/startup_nat.c:86
+                   #46 0x0000563cb569991b in caml_startup_exn (argv=<optimized out>) at runtime/startup_nat.c:134
+                   #47 caml_startup (argv=<optimized out>) at runtime/startup_nat.c:139
+                   #48 caml_main (argv=<optimized out>) at runtime/startup_nat.c:146
+                *)
                 let stop = buffer#get_iter (`LINECHAR (range.stop.line - 1, range.stop.col)) in
                 let stop = buffer#get_iter (`OFFSET stop#offset) in
                 let mark_start = buffer#create_mark start in
@@ -423,16 +484,16 @@ class widget ~editor(* : Editor.editor)*) ?packing () =
       end
 
     method clear () =
-      self#destroy_marks();
       hits <- 0;
       count_dirs <- 0;
       count_files <- 0;
       results <- [];
       canceled <- false;
-      view_lines#misc#set_sensitive true;
-      GtkThread2.sync model_lines#clear ();
-      GtkThread2.sync model_files#clear ();
-      GtkThread2.sync label_message#set_label "Searching...";
+      GtkThread.sync view_lines#misc#set_sensitive true;
+      GtkThread.sync model_lines#clear ();
+      GtkThread.sync model_files#clear ();
+      GtkThread.sync self#destroy_marks ();
+      GtkThread.sync label_message#set_label "Searching...";
 
     method prev_file () =
       let path = match view_files#selection#get_selected_rows with
@@ -522,4 +583,3 @@ and signals ~search_started ~search_finished =
     method search_started = search_started#connect ~after
     method search_finished = search_finished#connect ~after
   end
-

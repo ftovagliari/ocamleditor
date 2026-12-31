@@ -24,6 +24,11 @@ open Printf
 open Find_text
 open Preferences
 
+module Log = Common.Log.Make(struct let prefix = "FIND-DIALOG" end)
+let _ =
+  Log.set_print_timestamp true;
+  Log.set_verbosity `DEBUG
+
 (** create *)
 let create ~project ~editor ?(buffer : GText.buffer option) ?widget
     ?(search_word_at_cursor=false)
@@ -33,7 +38,7 @@ let create ~project ~editor ?(buffer : GText.buffer option) ?widget
   in
   let search_in_path = buffer = None in
   let title = if search_in_path then "Find/Replace in Path" else "Find/Replace Text" in
-  let dialog = GWindow.window ~title ~icon:(??? Icons.oe) ~width:600 ~position:`CENTER
+  let dialog = GWindow.window ~title ~width:600 ~position:`CENTER
       ~type_hint:`DIALOG ~border_width:8 ~modal:true ~show:false () in
   let key = if search_in_path then "dialog-find-text-path" else "dialog-find-text-buffer" in
   Gmisclib.Window.GeometryMemo.add ~key ~window:dialog Preferences.geometry_memo;
@@ -92,7 +97,7 @@ let create ~project ~editor ?(buffer : GText.buffer option) ?widget
   button_path#add label#coerce;
   ignore (button_path#connect#clicked ~callback:begin fun () ->
       let dialog = GWindow.file_chooser_dialog ~action:`SELECT_FOLDER ~position:`CENTER ~title:"Select folder..." () in
-      dialog#set_current_folder (Project.path_src project) |> ignore;
+      dialog#set_current_folder (Project.Path.src project) |> ignore;
       dialog#add_button_stock `OK `OK;
       dialog#add_button_stock `CANCEL `CANCEL;
       match dialog#run () with
@@ -128,7 +133,7 @@ let create ~project ~editor ?(buffer : GText.buffer option) ?widget
     | Some row -> status.h_pattern.model#get ~row ~column:status.h_pattern.column
   end;
   let enable_entry_pattern () =
-    if check_pattern#active && check_pattern#misc#get_flag `SENSITIVE then begin
+    if check_pattern#active && check_pattern#sensitive then begin
       entry_pattern#misc#set_sensitive true;
       entry_pattern#entry#misc#grab_focus()
     end else begin
@@ -205,14 +210,14 @@ let create ~project ~editor ?(buffer : GText.buffer option) ?widget
     entry_find#entry#set_text text;
   end;
   entry_find#entry#misc#grab_focus();
-  if entry_pattern#entry#text = "" then (entry_pattern#entry#set_text "*.{ml,mli,mll,mly,txt}");
+  if entry_pattern#entry#text = "" then (entry_pattern#entry#set_text (List.hd default_patterns));
   let callback () =
     let not_empty = String.length entry_find#entry#text > 0 in
     button_find#misc#set_sensitive not_empty;
     button_repl#misc#set_sensitive not_empty;
     button_find_all#misc#set_sensitive not_empty;
   in
-  entry_find#entry#connect#changed ~callback;
+  entry_find#entry#connect#changed ~callback |> ignore;
   ignore (entry_find#entry#event#connect#key_press ~callback:begin fun ev ->
       if GdkEvent.Key.keyval ev = GdkKeysyms._Tab then (entry_repl#entry#misc#grab_focus(); true)
       else false
@@ -245,27 +250,31 @@ let create ~project ~editor ?(buffer : GText.buffer option) ?widget
     widget#set_selected_text_bounds (if check_selected_text_only#active then selected_text_bounds else None);
   in
   let callback ?all () =
-    set_options();
     dialog#misc#hide();
-    ignore (Thread.create (fun () -> widget#find ?all ()) ());
+    Gmisclib.Idle.add begin fun () ->
+      set_options();
+      widget#find_async ?all ();
+    end;
   in
-  button_find_all#connect#clicked ~callback:(fun () -> callback ~all:true ());
+  button_find_all#connect#clicked ~callback:(fun () -> callback ~all:true ()) |> ignore;
   button_find#connect#clicked ~callback:begin fun () ->
     match buffer with
     | None -> button_find_all#clicked()
     | _ ->
         callback ~all:false ();
         dialog#destroy();
-  end;
+  end |> ignore;
   button_repl#connect#clicked ~callback:begin fun () ->
-    set_options();
     dialog#misc#hide();
-    widget#find();
-    widget#replace();
-  end;
+    set_options();
+    Gmisclib.Idle.add begin fun () ->
+      widget#find();
+      widget#replace();
+    end
+  end |> ignore;
   button_cancel#connect#clicked ~callback:begin fun () ->
     if widget#misc#parent <> None then (dialog#misc#hide ()) else (dialog#destroy ());
-  end;
+  end |> ignore;
   dialog#event#connect#key_press ~callback:begin fun ev ->
     if GdkEvent.Key.keyval ev = GdkKeysyms._Escape then begin
       button_cancel#clicked();
@@ -281,7 +290,7 @@ let create ~project ~editor ?(buffer : GText.buffer option) ?widget
         true;
       end else false;
     end else false;
-  end;
+  end |> ignore;
   if find_all then (button_find_all#clicked());
   (*  let callback () =
       button_find#misc#set_sensitive (not radio_specified_path#active || String.length entry_specified_path#entry#text > 0)

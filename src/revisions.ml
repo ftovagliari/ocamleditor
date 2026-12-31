@@ -97,18 +97,18 @@ class widget ~page ?packing () =
   let toolbar        = GButton.toolbar ~style:`ICONS ~orientation:`HORIZONTAL ~packing:(mbox#pack ~from:`END) () in
   let _              = toolbar#set_icon_size `MENU in
   let button_compare_ext = GButton.tool_button ~label:"Compare" ~packing:toolbar#insert () in
-  let _              = button_compare_ext#set_icon_widget (GMisc.image ~pixbuf:(??? Icons.diff) ())#coerce in
+  let _              = button_compare_ext#set_icon_widget (Gtk_util.label_icon Icon_set.diff)#coerce in
   let _              = ksprintf button_compare_ext#misc#set_tooltip_markup "External diff with <span size='x-small' font-family='monospace'>%s</span>" pref_diff_cmd in
   let _              = GButton.separator_tool_item ~packing:toolbar#insert () in
   let button_ignore_ws = GButton.toggle_tool_button ~label:"Ignore Whitespace" ~active:true ~packing:toolbar#insert () in
   let button_ws      = GButton.toggle_tool_button ~label:"View Whitespaces" ~active:true ~packing:toolbar#insert () in
-  let _              = button_ws#set_icon_widget (GMisc.image ~pixbuf:(??? Icons.whitespace_off_14) ())#coerce in
+  let _              = button_ws#set_icon_widget (Gtk_util.label_icon Icon_set.editor_whitespace)#coerce in
   let _              = GButton.separator_tool_item ~packing:toolbar#insert () in
   let button_refresh = GButton.tool_button ~label:"Compare" ~packing:toolbar#insert () in
-  let _              = button_refresh#set_icon_widget (GMisc.image ~pixbuf:(??? Icons.refresh16) ())#coerce in
+  let _              = button_refresh#set_icon_widget (Gtk_util.label_icon Icon_set.refresh)#coerce in
   let _              = GButton.separator_tool_item ~packing:toolbar#insert () in
   let button_detach  = GButton.tool_button ~label:"Detach" ~packing:toolbar#insert () in
-  let _              = button_detach#set_icon_widget (GMisc.image ~pixbuf:(??? Icons.detach) ())#coerce in
+  let _              = button_detach#set_icon_widget (Gtk_util.label_icon Icon_set.detach_window)#coerce in
   let item_message   = GButton.tool_item ~packing:toolbar#insert () in
   let label_message  = GMisc.label ~markup:(sprintf "<b>%s</b>" page#get_filename) ~xalign:0.0 ~yalign:0.5 ~xpad:8 ~packing:item_message#add () in
   let pane           = GPack.paned `HORIZONTAL ~packing:mbox#add () in
@@ -122,7 +122,6 @@ class widget ~page ?packing () =
   let sw             = GBin.scrolled_window ~shadow_type:`IN ~hpolicy:`AUTOMATIC ~vpolicy:`AUTOMATIC ~packing:pane#add1 () in
   let model          = GTree.list_store cols in
   let view           = GTree.view ~model ~headers_clickable:true ~packing:sw#add () in
-  let _              = Gaux.may !Gtk_theme.find_text_output_font_condensed ~f:view#misc#modify_font_by_name in
   let _              = view#selection#set_mode `MULTIPLE in
   let _              = view#append_column vc_rev in
   let _              = view#append_column vc_date in
@@ -203,14 +202,14 @@ class widget ~page ?packing () =
       ignore_whitespace <- button_ignore_ws#get_active;
       self#view_diff();
 
-    method private reduce_font_size ocamlview =
-      let fd = ocamlview#view#misc#pango_context#font_description in
-      let size = Pango.Font.get_size fd in
+    method private reduce_font_size ocamlview = ()
+    (*let fd : GPango.font_description = ocamlview#view#misc#pango_context#font_description in
+      let size = fd#size in
       if size - Pango.scale >= (7 * Pango.scale) then begin
-        let size = size - 2 * Pango.scale in
-        Pango.Font.modify fd ~size ();
-        ocamlview#view#misc#modify_font fd;
-      end;
+      let size = size - 1 * Pango.scale in
+      fd#modify ~size ();
+      ocamlview#view#misc#modify_font fd;
+      end;*)
 
     method private view_diff () =
       match view#selection#get_selected_rows with
@@ -231,7 +230,7 @@ class widget ~page ?packing () =
           ocamlview#view#options#set_show_whitespace_chars button_ws#get_active;
           ocamlview#buffer#connect#end_user_action ~callback:ocamlview#colorize |> ignore;
           ocamlview#buffer#set_text "";
-          Global_diff.to_buffer ocamlview#buffer#as_gtext_buffer ignore_whitespace filename1 filename2;
+          Diff.to_buffer ocamlview#buffer#as_gtext_buffer ignore_whitespace filename1 filename2;
           oview <- Some ocamlview;
           ocamlview#view#misc#connect#destroy ~callback:(fun () -> oview <- None) |> ignore;
       | _ -> ()
@@ -296,15 +295,18 @@ class widget ~page ?packing () =
     method private load ?selection () =
       model#clear();
       (* Buffer *)
+      let tmp_file = Filename.temp_file "buffer-" ".tmp" in
+      self#misc#connect#destroy ~callback:(fun () -> if Sys.file_exists tmp_file then Sys.remove tmp_file) |> ignore;
       GtkThread.sync begin fun () ->
-        page#buffer#save_buffer ?filename:None ();
-        let date = print_time (Unix.localtime (Unix.stat page#buffer#tmp_filename).Unix.st_mtime) in
+        let text = (page#buffer : Ocaml_text.buffer)#get_text () in
+        File_util.write ~filename:tmp_file ~text;
+        let date = print_time (Unix.localtime (Unix.stat tmp_file).Unix.st_mtime) in
         let row = model#append () in
         model#set ~row ~column:col_rev "Buffer";
         model#set ~row ~column:col_date date;
         model#set ~row ~column:col_comment "";
         model#set ~row ~column:col_author (Glib.get_user_name ());
-        model#set ~row ~column:col_filename (Filename page#buffer#tmp_filename);
+        model#set ~row ~column:col_filename (Filename tmp_file);
       end ();
       (* Local Saved File *)
       GtkThread.sync begin fun () ->
@@ -343,7 +345,7 @@ class widget ~page ?packing () =
       match Oe_config.git_version with
       | None -> ()
       | _ ->
-          let root = Filename.dirname (Project.path_src project) in
+          let root = Filename.dirname (Project.Path.src project) in
           match Utils.filename_relative root page#get_filename with
           | Some rel ->
               let sep = "\x1F" in
@@ -373,8 +375,8 @@ class widget ~page ?packing () =
           | _ -> ()
 
     method private read_local_backups () =
-      let src = Project.path_src project in
-      let bak = Project.path_bak project in
+      let src = Project.Path.src project in
+      let bak = Project.Path.bak project in
       match Utils.filename_relative src page#get_filename with
       | Some rel ->
           let pos = String.rindex rel '.' in

@@ -241,10 +241,11 @@ let main () =
                  with None -> () | Some outname -> run_output ~outname ~args:!run_args)
             | None -> ()
           end
-        with Not_found -> (invalid_arg "-run-opt or -run-byt")
+        with Not_found -> invalid_arg "-run-opt or -run-byt"
       end;
     end
   in
+  Sys.command "ocamlc -v" |> ignore;
   if !verbose >= 3 then Oebuild_util.crono ~label:"Build time" main' () else main' ()
 
 let _ = main ()

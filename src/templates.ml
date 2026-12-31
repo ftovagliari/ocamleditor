@@ -42,7 +42,6 @@ and t_elem =
   | T of string      (* Inserts a string without indenting *)
   | NL               (* Inserts a newline *)
   | CURRENT_LINE
-  | CURRENT_FILENAME (* Inserts the name of the currently open file *)
   | DESCRIPTION      (* Project description *)
   | I                (* Represents the insertion point *)
   | S                (* Represents the selection bound *)
@@ -64,11 +63,11 @@ module Action = struct
   let get_text_within_delimiters view =
     let view = (view :> Text.view) in
     let where = view#buffer#get_iter `INSERT in
-    view#matching_delim_goto ~select:true ();
+    view#select_to_matching_delim ~include_delim:false ();
     let start, stop = view#buffer#selection_bounds in
     let text_within_delimiters = view#buffer#get_text ~start ~stop () in
     view#buffer#place_cursor ~where;
-    view#matching_delim_goto ~select:true ~strict:false ();
+    view#select_to_matching_delim ~include_delim:true ();
     let start, stop = view#buffer#selection_bounds in
     view#matching_delim_remove_tag ();
     view#buffer#place_cursor ~where;
@@ -142,7 +141,7 @@ module Action = struct
 
   let case_analysis (view : Ocaml_text.view) =
     let start, stop = view#buffer#selection_bounds in
-    let filename = match (view#obuffer#as_text_buffer :> Text.buffer)#file with Some file -> file#filename | _ -> "" in
+    let filename = match view#obuffer#file with Some file -> file#filename | _ -> "" in
     let open Merlin_j in
     Merlin.case_analysis ~start ~stop
       ~filename
@@ -178,7 +177,6 @@ let spec : spec list ref =
     "()", "(<selection>)", [T "("; SELECTION_TRIM ; T ")"; I];
 
     "descr", "Insert project description", [DESCRIPTION];
-    "curf",  "Insert current filename", [CURRENT_FILENAME];
 
     "be", "begin <selection> end",
     [T0 "begin"; NL; IN; SELECTION; OUT; T0 "end;"; I; NL];
@@ -218,8 +216,12 @@ let spec : spec list ref =
     ];
 
     "errback", "Print backtrace on standard error", [
-      T "Printf.eprintf \"File \\\""; CURRENT_FILENAME; T"\\\": %s\\n%s\\n%!\" (Printexc.to_string "; I;
+      T "Printf.eprintf \"%s\\n%s\\n%s\\n%!\" __LOC__ (Printexc.to_string "; I;
       SELECTION_OPT "ex"; S; T ") (Printexc.get_backtrace());"
+    ];
+
+    "callstack", "Print callstack on standard error", [
+      T "Printf.eprintf \"%s\\n%!\" (Printexc.raw_backtrace_to_string (Printexc.get_callstack "; I; T"5"; S; T"));"
     ];
 
     "errassert", "if not (<selection>) then begin eprintf ...; assert false end;", [

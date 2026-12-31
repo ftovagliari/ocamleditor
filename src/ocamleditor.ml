@@ -21,30 +21,6 @@
 *)
 
 
-(** fade_out *)
-let fade_out window =
-  if Ocaml_config.is_mingw then begin
-    GMain.Timeout.add ~ms:5 ~callback:begin fun () ->
-      let opa = max 0. (window#opacity -. 0.1) in
-      if opa > 0. then begin
-        window#set_opacity opa;
-        true
-      end else begin
-        window#destroy();
-        false
-      end
-    end |> ignore;
-  end else begin
-    while window#opacity > 0. do
-      Thread.delay 0.02;
-      let opa = max 0. (window#opacity -. 0.1) in
-      if opa >= 0. then begin
-        window#set_opacity opa;
-      end
-    done;
-  end;
-  window#destroy()
-
 let install_fonts () =
   let (/) = Filename.concat in
   let font_names =
@@ -73,52 +49,60 @@ let install_fonts () =
 
 (** main *)
 let main () = begin
-  Unix.putenv "LC_MESSAGES" "C";
-  install_fonts();
-  let open Preferences in
-  (* let _ = About.build_id := Build_id.timestamp in
-     let _ = About.git_hash := Build_id.git_hash in *)
-  let _locale = GtkMain.Main.init ~setlocale:false () in
-
+  (*Unix.putenv "LC_MESSAGES" "C";*)
+  GMain.Main.init () |> ignore;
   let start splashscreen =
+    Messages.vpaned := Some (GPack.paned `VERTICAL ());
+    Messages.hpaned := Some (GPack.paned `HORIZONTAL ());
+    Preferences.init ();
+    let pref = Preferences.preferences#get in
+    if String.trim pref.Settings_t.theme <> "" then
+      Gtk_theme.set_theme pref.Settings_t.theme;
+    Text_tag.init();
     let window = GWindow.window
         ~title:About.program_name
-        ~icon:(??? Icons.oe)
         ~position:`CENTER
-        ~width:1
-        ~height:1
-        ~decorated:false
+        ~decorated:true
         ~focus_on_map:true
-        ~allow_shrink:true
-        ~allow_grow:true
         ~resizable:true
         ~type_hint:`NORMAL
         ~kind:`TOPLEVEL
-        ~show:false ()
+        ~show:true ()
     in
-    Gtk_theme.set_theme ~context:window#misc#pango_context ();
-    window#iconify(); (* doesn't work on WSL *)
-    window#move ~x:0 ~y:0;
-    let _ = new Theme.monitor window in
+    (* The splash screen owns the focus: when it is destroyed some window managers (e.g. WSLg) give the
+       focus to another application and leave the main window behind, so raise it explicitly. *)
+    let close_splashscreen w =
+      (* Activate the main window while the splash screen still exists, so that destroying the latter
+         does not hand the activation over to another application; then repeat it, because the window
+         manager may ignore the first request. *)
+      window#present();
+      w#destroy();
+      window#present();
+      Gmisclib.Timeout.add "raise-main-window" ~ms:250 ~callback:begin fun () ->
+        window#present();
+        false
+      end |> ignore
+    in
+    Gaux.may splashscreen ~f:(fun w ->
+        w#event#connect#button_press ~callback:(fun _ -> close_splashscreen w; false) |> ignore;
+        w#set_transient_for window#as_window);
     let browser = Browser.create window in
     (* Before browser initialization *)
     browser#connect#startup ~callback:begin fun () ->
-      Gaux.may splashscreen ~f:(fun w -> w#set_transient_for browser#window#as_window);
+      install_fonts();
+      Custom_css.apply();
       Sys.chdir (Filename.dirname Sys.executable_name);
-      Printf.printf "%s\n%!" (System_properties.to_string());
       Project_json.init();
+      new Theme.monitor window |> ignore;
     end |> ignore;
     browser#connect#after#startup ~callback:begin fun () ->
-      Gmisclib.Idle.add ~prio:300 begin fun () ->
-        (*window#set_position `CENTER_ALWAYS;
-          window#move ~x:0 ~y:0;
-          window#set_position `CENTER;*)
-        window#set_decorated true;
-        window#deiconify();
-        window#present();
-        Gaux.may (browser#editor#get_page `ACTIVE) ~f:(fun page -> page#view#misc#grab_focus());
-        Gaux.may splashscreen ~f:fade_out;
-      end
+      Gaux.may (browser#editor#get_page `ACTIVE) ~f:(fun page -> page#view#misc#grab_focus());
+      Gaux.may splashscreen ~f:begin fun w ->
+        Gmisclib.Timeout.add "splashscreen" ~ms:2000 ~callback:begin fun () ->
+          close_splashscreen w;
+          false
+        end |> ignore;
+      end;
     end |> ignore;
     (*  *)
     browser#startup();
@@ -128,12 +112,23 @@ let main () = begin
     | None -> start None
     | Some splashscreen ->
         splashscreen#misc#connect#after#show ~callback:begin fun () ->
-          GMain.Timeout.add ~ms:100 ~callback:(fun () -> start (Some splashscreen); false) |> ignore;
-          (*Gmisclib.Idle.add ~prio:300 (fun () -> start (Some splashscreen));*)
+          (* [start] runs inside a GLib source, so an exception escaping it is
+             caught by the C wrapper and reduced to "GSourceFunc: callback raised
+             an exception", with no indication of what failed and the splash
+             screen left on screen. Report it ourselves. *)
+          Gmisclib.Timeout.add __FUNCTION__ ~ms:100 ~callback:begin fun () ->
+            begin
+              try start (Some splashscreen)
+              with ex ->
+                Printf.eprintf "Startup failed: %s\n%s\n%!"
+                  (Printexc.to_string ex) (Printexc.get_backtrace ())
+            end;
+            false
+          end |> ignore;
         end |> ignore;
-        splashscreen#present();
+        splashscreen#show();
   end;
-  GtkThread2.main ();
+  GtkThread.main ();
 end
 
 let _ = Printexc.print main ()

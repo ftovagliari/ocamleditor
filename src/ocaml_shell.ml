@@ -33,7 +33,7 @@ let messages  =
 class ocaml_shell ?project () =
   let vbox = GPack.vbox () in
   let hbox = GPack.hbox ~packing:vbox#add () in
-  let toolbar = GButton.toolbar ~tooltips:true ~orientation:`VERTICAL ~style:`ICONS ~packing:hbox#pack () in
+  let toolbar = GButton.toolbar ~orientation:`VERTICAL ~style:`ICONS ~packing:hbox#pack () in
   let sw = GBin.scrolled_window ~shadow_type:`NONE ~hpolicy:`AUTOMATIC ~vpolicy:`AUTOMATIC ~packing:hbox#add () in
   let _ = toolbar#set_icon_size `MENU in
   (*  let b_prev = GButton.tool_button ~stock:`GO_UP ~packing:toolbar#insert () in
@@ -41,32 +41,31 @@ class ocaml_shell ?project () =
       let b_send = GButton.tool_button ~stock:`OK ~packing:toolbar#insert () in
       let _ = GButton.separator_tool_item ~packing:toolbar#insert () in*)
   let b_use = GButton.tool_button ~label:"Use File" ~packing:toolbar#insert () in
-  let _ = b_use#set_icon_widget (Icons.create (??? Icons.file_ml))#coerce in
+  let _ = b_use#set_icon_widget (Gtk_util.label_icon Icon_set.shell_use_file)#coerce in
   let b_load = GButton.tool_button ~label:"Load Bytecode" ~packing:toolbar#insert () in
-  let _ = b_load#set_icon_widget (Icons.create (??? Icons.file_cm))#coerce in
+  let _ = b_load#set_icon_widget (Gtk_util.label_icon Icon_set.shell_load_cm)#coerce in
   let b_directory = GButton.tool_button ~label:"Import Directory" ~packing:toolbar#insert () in
-  let _ = b_directory#set_icon_widget (Icons.create (??? Icons.dir))#coerce in
+  let _ = b_directory#set_icon_widget (Gtk_util.label_icon Icon_set.shell_directory)#coerce in
   let b_load_path = GButton.tool_button ~label:"Load Project Path" ~packing:toolbar#insert () in
-  let _ = b_load_path#set_icon_widget (Icons.create (??? Icons.load_proj))#coerce in
+  let _ = b_load_path#set_icon_widget (Gtk_util.label_icon Icon_set.shell_load_path)#coerce in
   let _ = GButton.separator_tool_item ~packing:toolbar#insert () in
   let b_rename = GButton.tool_button ~label:"Rename" ~packing:toolbar#insert () in
-  let _ = b_rename#set_icon_widget (GMisc.image ~pixbuf:(??? Icons.edit) ())#coerce in
+  let _ = b_rename#set_icon_widget (Gtk_util.label_icon Icon_set.edit)#coerce in
   let button_detach = GButton.tool_button ~label:"Detach" ~packing:toolbar#insert () in
-  let _ = button_detach#set_icon_widget (GMisc.image ~pixbuf:(??? Icons.detach) ())#coerce in
+  let _ = button_detach#set_icon_widget (Gtk_util.label_icon Icon_set.detach_window)#coerce in
   let _ = GButton.separator_tool_item ~packing:toolbar#insert () in
   let b_kill = GButton.tool_button ~packing:toolbar#insert () in
-  let _ = b_kill#set_icon_widget (GMisc.image ~pixbuf:(??? Icons.stop_16) ())#coerce in
+  let _ = b_kill#set_icon_widget (Gtk_util.label_icon ~color:"red" Icon_set.search_stop)#coerce in
   (*  *)
-  let tooltips = GData.tooltips () in
   (*  let _ = tooltips#set_tip ~text:"Previous phrase (Ctrl+Up)" b_prev#coerce in
       let _ = tooltips#set_tip ~text:"Next phrase (Ctrl+Down)" b_next#coerce in
       let _ = tooltips#set_tip ~text:"Send phrase (Return)" b_send#coerce in*)
-  let _ = tooltips#set_tip ~text:"Use file..." b_use#coerce in
-  let _ = tooltips#set_tip ~text:"Load bytecode..." b_load#coerce in
-  let _ = tooltips#set_tip ~text:"Import directory..." b_directory#coerce in
-  let _ = tooltips#set_tip ~text:"Load project path" b_load_path#coerce in
-  let _ = tooltips#set_tip ~text:"Kill process" b_kill#coerce in
-  let _ = tooltips#set_tip ~text:"Rename Toplevel Window" b_rename#coerce in
+  let _ = b_use#set_tooltip_text "Use file..." in
+  let _ = b_load#set_tooltip_text "Load bytecode..." in
+  let _ = b_directory#set_tooltip_text"Import directory..." in
+  let _ = b_load_path#set_tooltip_text "Load project path" in
+  let _ = b_kill#set_tooltip_text "Kill process" in
+  let _ = b_rename#set_tooltip_text "Rename Toplevel Window" in
   (*  *)
   let prog = Ocaml_config.ocaml () in
   let args = ["-noinit"] in
@@ -75,8 +74,6 @@ class ocaml_shell ?project () =
       inherit Shell_view.widget ~prog ~env:(Unix.environment()) ~args ~packing:sw#add ()
       method! private lex ~start ~stop =
         if start#compare stop < 0 then Lexical.tag buffer ~start ~stop
-      initializer
-        Lexical.init_tags buffer;
     end
   in
   let _ = Ocaml_text.shells := sh :: !Ocaml_text.shells in
@@ -84,10 +81,9 @@ class ocaml_shell ?project () =
     inherit GObj.widget vbox#as_widget
     inherit Messages.page ~role:"ocaml-toplevel" as super
 
-    method! parent_changed m =
-      super#parent_changed m;
+    method holder_changed m =
       toolbar#misc#hide();
-      if m = Messages.vmessages then begin
+      if m = Messages.vmessages() then begin
         toolbar#set_orientation `VERTICAL;
         toolbar#misc#reparent hbox#coerce;
         hbox#set_child_packing ~expand:false ~fill:false toolbar#coerce;
@@ -107,7 +103,7 @@ class ocaml_shell ?project () =
       sh#quit ()
     initializer
       let path = match project with None -> assert false
-                                  | Some p -> (p.Prj.root // Prj.default_dir_src) in
+                                  | Some p -> (p.Prj.local.Prj.root // Prj.default_dir_src) in
       let filechooser ~title ~filters phrase () =
         let dialog = GWindow.file_chooser_dialog ~action:`OPEN ~width:600 ~height:600
             ~title:"Select project..." ~position:`CENTER ~show:false () in
@@ -116,7 +112,7 @@ class ocaml_shell ?project () =
         end filters;
         dialog#add_select_button_stock `OK `OK;
         dialog#add_button_stock `CANCEL `CANCEL;
-        dialog#set_current_folder path;
+        dialog#set_current_folder path |> ignore;
         dialog#set_select_multiple true;
         match dialog#run () with
         | `OK ->
@@ -176,10 +172,9 @@ class ocaml_shell ?project () =
 let append_page ?project (messages : Messages.messages) =
   let sh = new ocaml_shell ?project () in
   sh#set_title "OCaml Toplevel";
-  sh#set_icon (Some (??? Icons.toplevel));
   let label_widget =
     let hbox = GPack.hbox ~spacing:1 () in
-    let icon = GMisc.image ~pixbuf:(??? Icons.toplevel) ~packing:hbox#pack () in
+    let icon = Gtk_util.label_icon ~packing:hbox#pack Icon_set.toolbar_eval_toplevel in
     let ebox = GBin.event_box ~packing:hbox#add () in
     ebox#misc#set_property "visible-window" (`BOOL false);
     let label = GMisc.label ~text:sh#title ~packing:ebox#add ~show:true () in
@@ -206,12 +201,12 @@ let append_page ?project (messages : Messages.messages) =
       end;
       true;
     in
-    sh#b_rename#connect#clicked ~callback:(fun () -> ignore (toggle ()));
+    sh#b_rename#connect#clicked ~callback:(fun () -> ignore (toggle ())) |> ignore;
     entry#event#connect#key_press ~callback:begin fun ev ->
       if GdkEvent.Key.keyval ev = GdkKeysyms._Return then (toggle())
       else false
-    end;
-    entry#event#connect#focus_out ~callback:(fun _ -> ignore (toggle()); false);
+    end |> ignore;
+    entry#event#connect#focus_out ~callback:(fun _ -> ignore (toggle()); false) |> ignore;
     ebox#event#connect#button_press ~callback:begin let time = ref 1l in fun ev ->
         let t = GdkEvent.Button.time ev in
         if !time = 0l then (time := t);
@@ -221,7 +216,7 @@ let append_page ?project (messages : Messages.messages) =
           if dif > 0l then (time := t) else (ignore (toggle()));
         end;
         false
-    end;
+    end |> ignore;
     hbox#coerce
   in
   sh#set_close_tab_func begin fun () ->
@@ -233,6 +228,6 @@ let append_page ?project (messages : Messages.messages) =
     end);
   messages#append_page ~label_widget sh#as_page;
   sh#present ();
-  sh#misc#connect#destroy ~callback:sh#quit;
+  sh#misc#connect#destroy ~callback:sh#quit |> ignore;
   sh#is_working#set false;
 ;;

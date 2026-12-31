@@ -32,41 +32,6 @@ let open_dump = function Dump (m, a) ->
   if m = magic then a
   else raise Bad_magic_number;;
 
-(** Symbol cache *)
-
-type symbol_kind =
-  | Pvalue
-  | Pfunc
-  | Pattribute
-  | Pmethod | Pmethod_private | Pmethod_virtual | Pmethod_private_virtual
-  | Ptype
-  | Plabel
-  | Pconstructor
-  | Pexception
-  | Pmodule
-  | Pmodtype
-  | Pclass
-  | Pcltype
-  | Ptype_abstract | Ptype_variant | Ptype_record
-  | Std_lib
-  | Lib
-
-type symbol = {
-  sy_id                       : string list; (* Value path, head is root *)
-  sy_kind                     : symbol_kind;
-  sy_type                     : string;
-  sy_filename                 : string;
-  sy_local                    : bool;
-}
-
-type symbol_cache = {
-  mutable syt_table           : symbol list;
-  mutable syt_ts              : (string, float) Hashtbl.t; (* filename * last read *)
-  mutable syt_odoc            : (Odoc_info.Name.t * symbol_kind option, Odoc_info.Search.result_element) Hashtbl.t; (* value_path * markup *)
-  syt_critical                : Mutex.t;
-}
-
-
 (** Annot *)
 type annot = {
   annot_blocks                : annot_block list;
@@ -115,6 +80,11 @@ type error = {
   er_errors                   : error_message list;
 }
 
+type error_indication = {
+  ei_start : Gtk.text_mark;
+  ei_stop : Gtk.text_mark;
+  ei_error : error_message;
+}
 
 (** Bookmarks *)
 type bm_location = Mark of Gtk.text_mark | Offset of int
@@ -139,16 +109,17 @@ type browser_maximized_view_action = {
 
 class type outline =
   object
-    method attach : unit -> unit
-    method detach : unit -> unit
+    method start_monitor : unit -> unit
+    method stop_monitor : unit -> unit
     method get : Merlin_j.outline list
     method is_valid : bool
-    method update : ?force:bool -> unit -> unit
+    method refresh : unit -> unit
     method connect : outline_signals
   end
 and outline_signals =
   object ('a)
     method after : 'a
-    method changed : callback:(unit -> unit) -> GtkSignal.id
+    method reset : callback:(unit -> unit) -> GtkSignal.id
+    method changes : callback:(Outline_diff.t -> unit) -> GtkSignal.id
     method disconnect : GtkSignal.id -> unit
   end

@@ -25,21 +25,6 @@ open Preferences
 
 let bookmarks_filename = Filename.concat App_config.ocamleditor_user_home "bookmarks-1.5.0"
 
-let limit = 1000
-
-let icon = function
-  | 0 -> Some (??? Icons.b0)
-  | 1 -> Some (??? Icons.b1)
-  | 2 -> Some (??? Icons.b2)
-  | 3 -> Some (??? Icons.b3)
-  | 4 -> Some (??? Icons.b4)
-  | 5 -> Some (??? Icons.b5)
-  | 6 -> Some (??? Icons.b6)
-  | 7 -> Some (??? Icons.b7)
-  | 8 -> Some (??? Icons.b8)
-  | 9 -> Some (??? Icons.b9)
-  | _ -> None;;
-
 (** remove *)
 let rec remove bm =
   try
@@ -57,8 +42,7 @@ let rec remove bm =
     bm.bm_loc <- (Offset 0);
   with Not_found -> ()
 
-(** apply *)
-and apply bm f =
+and map bm f =
   match bm.bm_loc with
   | Mark mark ->
       begin
@@ -74,23 +58,22 @@ and apply bm f =
 
 (** mark_to_offset *)
 let mark_to_offset bm =
-  ignore (apply bm begin function
-    | `ITER iter ->
-        let loc = Offset (GtkText.Iter.get_offset iter) in
-        begin
-          match bm.bm_loc with
-          | Mark m ->
-              begin
-                match GtkText.Mark.get_buffer m with
-                | None -> assert false
-                | Some buffer -> GtkText.Buffer.delete_mark buffer m;
-              end
-          | Offset _ -> assert false
-        end;
-        bm.bm_loc <- loc;
-        -1
-    | `OFFSET _ -> -1
-    end)
+  map bm begin function
+  | `ITER iter ->
+      let loc = Offset (GtkText.Iter.get_offset iter) in
+      begin
+        match bm.bm_loc with
+        | Mark m ->
+            begin
+              match GtkText.Mark.get_buffer m with
+              | None -> assert false
+              | Some buffer -> GtkText.Buffer.delete_mark buffer m;
+            end
+        | Offset _ -> assert false
+      end;
+      bm.bm_loc <- loc;
+  | `OFFSET _ -> ()
+  end
 
 (** offset_to_mark *)
 let offset_to_mark (buffer : GText.buffer) bm =
@@ -101,6 +84,8 @@ let offset_to_mark (buffer : GText.buffer) bm =
       let mark = buffer#create_mark(* ~name:(Gtk_util.create_mark_name "Bookmark.offset_to_mark")*) (buffer#get_iter (`OFFSET offset)) in
       bm.bm_loc <- (Mark mark);
       mark
+
+let find bm num = List.find_opt (fun bm -> bm.Oe.bm_num = num) bm
 
 (** create *)
 let create ~num ~filename ~mark ~marker () =

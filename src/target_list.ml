@@ -46,21 +46,20 @@ class view ~editor ~project ?packing () =
   let modelf            = (*GTree.model_filter*) model in
   (*let _                 = modelf#set_visible_column col_visible in*)
   let renderer          = GTree.cell_renderer_text [`XPAD 5] in
-  let renderer_pixbuf   = GTree.cell_renderer_pixbuf [] in
-  let renderer_pixbuf2  = GTree.cell_renderer_pixbuf [`VISIBLE false; `PIXBUF (??? Icons.findlib); `XPAD 3;`XALIGN 0.0] in
+  let renderer_pixbuf   = GTree.cell_renderer_text [`XPAD 3; `WEIGHT `ULTRABOLD ] in
+  let renderer_pixbuf2  = Gtk_util.cell_renderer_icon ~xpad:3 () in
+  let _                 = renderer_pixbuf2#set_properties [`VISIBLE false; `MARKUP Icon_set.target_findlib] in
   let renderer_default  = GTree.cell_renderer_toggle [`RADIO false; `ACTIVATABLE true; `WIDTH 50] in
   let vc                = GTree.view_column ~title:"Name" () in
   let _                 = vc#pack ~expand:false renderer_pixbuf in
   let _                 = vc#pack ~expand:true renderer in
   let _                 = vc#pack ~expand:false renderer_pixbuf2 in
   let _                 = vc#add_attribute renderer "text" col_name in
-  let _                 = vc#set_min_width 300 in
-  let _                 = vc#set_max_width 300 in
   let vc_default        = GTree.view_column ~title:"Default" () in
   let _                 = vc_default#pack ~expand:true renderer_default in
   let _                 = vc_default#add_attribute renderer_default "active" col_default in
   let _                 = vc_default#set_sizing `FIXED in
-  let sw                = GBin.scrolled_window ~shadow_type:`IN ~hpolicy:`AUTOMATIC ~vpolicy:`AUTOMATIC ~packing:vbox#add () in
+  let sw                = GBin.scrolled_window ~shadow_type:`IN ~hpolicy:`NEVER ~vpolicy:`AUTOMATIC ~packing:vbox#add () in
   let view              = GTree.view ~rules_hint:(Oe_config.targetlist_alternating_row_colors <> None) ~model:modelf ~headers_visible:false ~reorderable:true ~width:350 (*~height:385*) ~packing:sw#add () in
   let _                 = view#misc#set_name "targetlist_treeview" in
   let _                 = view#misc#set_property "enable-tree-lines" (`BOOL true) in
@@ -68,32 +67,31 @@ class view ~editor ~project ?packing () =
   let _                 = view#append_column vc_default in
   let _                 = vc_default#set_visible true in
   let _                 = view#selection#set_mode `SINGLE in
-  let tooltips          = GData.tooltips () in
   (* Buttons *)
   let bbox              = GPack.hbox ~spacing:3 ~packing:vbox#pack () in
   let b_new             = Gmisclib.Button.button_menu ~packing:bbox#pack () in
-  let _                 = b_new#set_image  (GMisc.image  ~pixbuf:(??? Icons.new_file) (*~stock:`NEW*) ~icon_size:`MENU ())#coerce in
+  let _                 = b_new#set_image  (Gtk_util.label_icon Icon_set.toolbar_new_file)#coerce in
   let _                 = b_new#misc#set_tooltip_text "New..." in
   let _                 = GMisc.label ~text:"" ~packing:bbox#add () in
   let b_remove          = GButton.button ~packing:bbox#pack () in
-  let _                 = tooltips#set_tip ~text:"Delete selected items" b_remove#coerce in
-  let _                 = b_remove#set_image (Icons.create (??? Icons.delete_16))#coerce in
+  let _                 = b_remove#set_tooltip_text "Delete selected items" in
+  let _                 = b_remove#set_image (Gtk_util.label_icon ~color:"Crimson" Icon_set.delete)#coerce in
   let b_up              = GButton.button ~packing:bbox#pack () in
-  let _                 = tooltips#set_tip ~text:"Move Up" b_up#coerce in
-  let _                 = b_up#set_image (Icons.create (??? Icons.arrow_up))#coerce in
+  let _                 = b_up#set_tooltip_text "Move Up" in
+  let _                 = b_up#set_image (Gtk_util.label_icon Icon_set.arrow_up)#coerce in
   let b_down            = GButton.button ~packing:bbox#pack () in
-  let _                 = tooltips#set_tip ~text:"Move Down" b_down#coerce in
-  let _                 = b_down#set_image (Icons.create (??? Icons.arrow_down))#coerce in
+  let _                 = b_down#set_tooltip_text "Move Down" in
+  let _                 = b_down#set_image (Gtk_util.label_icon Icon_set.arrow_down)#coerce in
   let _                 = GMisc.label ~text:"" ~packing:bbox#add () in
   let b_clean           = GButton.button ~packing:bbox#pack () in
-  let _                 = tooltips#set_tip ~text:"Clean" b_clean#coerce in
-  let _                 = b_clean#set_image (Icons.create (??? Icons.clear_build_16))#coerce in
+  let _                 = b_clean#set_tooltip_text "Clean" in
+  let _                 = b_clean#set_image (Gtk_util.label_icon Icon_set.toolbar_clean)#coerce in
   let b_compile         = GButton.button ~packing:bbox#pack () in
-  let _                 = tooltips#set_tip ~text:"Build" b_compile#coerce in
-  let _                 = b_compile#set_image (Icons.create (??? Icons.build_16))#coerce in
+  let _                 = b_compile#set_tooltip_text "Build" in
+  let _                 = b_compile#set_image (Gtk_util.label_icon Icon_set.toolbar_build)#coerce in
   let b_run             = GButton.button ~packing:bbox#pack () in
-  let _                 = tooltips#set_tip ~text:"Run external task/Install library" b_run#coerce in
-  let _                 = b_run#set_image (GMisc.image ~xalign:0.5 (*~width:24*) ~pixbuf:(??? Icons.start_16) ())#coerce in
+  let _                 = b_run#set_tooltip_text "Run external task/Install library" in
+  let _                 = b_run#set_image (Gtk_util.label_icon ~color:"forestgreen" Icon_set.toolbar_run)#coerce in
   object (self)
     inherit GObj.widget vbox#as_widget
     val mutable sign_row_collapsed = None
@@ -112,11 +110,11 @@ class view ~editor ~project ?packing () =
       b_new#set_menu_only ();
       ignore (b_new#connect#show_menu ~callback:begin fun (label, menu) ->
           label := None;
-          let item = GMenu.image_menu_item ~image:(GMisc.image ~pixbuf:(??? Icons.target_16) ())#coerce ~label:"Create new target" ~packing:menu#append () in
+          let item = Image_menu.item ~label:"Create new target" ~packing:menu#append () in
           ignore (item#connect#activate ~callback:(fun () -> ignore (self#add_target ())));
-          let item = GMenu.image_menu_item ~image:(GMisc.image ~pixbuf:(??? Icons.etask_16) ())#coerce ~label:"Add external build task" ~packing:menu#append () in
+          let item = Image_menu.item ~label:"Add external build task" ~packing:menu#append () in
           ignore (item#connect#activate ~callback:self#add_external_task);
-          let item = GMenu.image_menu_item ~image:(GMisc.image ~stock:`COPY ())#coerce ~label:"Duplicate" ~packing:menu#append () in
+          let item = Image_menu.item ~image:(GMisc.image ~stock:`COPY ())#coerce ~label:"Duplicate" ~packing:menu#append () in
           ignore (item#connect#activate ~callback:self#duplicate);
         end);
       (*b_clean#connect#clicked*)
@@ -179,6 +177,8 @@ class view ~editor ~project ?packing () =
     method column_name = col_name
     method has_errors target = target.files = "";
 
+    method project = project
+
     method get path =
       let row = model#get_iter path in
       model#get ~row ~column:col_data
@@ -238,7 +238,7 @@ class view ~editor ~project ?packing () =
             !exists
           end;
           if not !exists then begin
-            GtkThread2.sync begin fun () ->
+            GtkThread.sync begin fun () ->
               let target = {target with id = target.id} in
               target.external_tasks <- List.map (fun et ->
                   {et with Task.et_name = et.Task.et_name}) target.external_tasks;
@@ -252,9 +252,9 @@ class view ~editor ~project ?packing () =
                   try (List.find (fun t -> t.id = tg.id) project.Prj.targets) :: acc with Not_found -> acc
                 end target.Target.sub_targets []
               in
-              GtkThread2.sync (fun () -> ignore (self#append ~parent:row children)) ();
+              GtkThread.sync (fun () -> ignore (self#append ~parent:row children)) ();
               List.iter begin fun task ->
-                GtkThread2.sync (fun () -> ignore (self#append_task ~parent:row ~task)) ()
+                GtkThread.sync (fun () -> ignore (self#append_task ~parent:row ~task)) ()
               end target.external_tasks;
               (*view#selection#select_iter row*)
               if target.node_collapsed then view#collapse_row (model#get_path row);
@@ -293,7 +293,8 @@ class view ~editor ~project ?packing () =
     method add_target () =
       let id = self#create_id () in
       let name = sprintf "New Target %d" id in
-      let rows = self#append [Target.create ~name ~id] in
+      let tg = Target.create ~name ~id in
+      let rows = self#append [tg] in
       begin
         match rows with
         | [row] ->
@@ -472,7 +473,6 @@ class view ~editor ~project ?packing () =
           | Target target ->
               renderer_pixbuf#set_properties [
                 `VISIBLE (self#has_errors target);
-                `PIXBUF ((GMisc.image ())#misc#render_icon ~size:`MENU `DIALOG_WARNING);
                 `XALIGN 0.0];
               let name = model#get ~row ~column:col_name in
               let descr =
@@ -484,18 +484,18 @@ class view ~editor ~project ?packing () =
               in
               renderer#set_properties [`MARKUP (if target.visible && not target.readonly then "<b>" ^ name ^ "</b>" ^ descr else "<b><i>" ^ name ^ "</i></b>" ^ descr)];
               if target.target_type = Executable then begin
-                renderer_pixbuf#set_properties [`VISIBLE true; `PIXBUF (??? Icons.start_16); `XALIGN 0.0]
+                renderer_pixbuf#set_properties [`VISIBLE true; `MARKUP Icon_set.target_executable; `XALIGN 0.0]
               end else if target.target_type = Plugin then begin
-                renderer_pixbuf#set_properties [`VISIBLE true; `PIXBUF (??? Icons.plugin); `XALIGN 0.0]
+                renderer_pixbuf#set_properties [`VISIBLE true; `TEXT Icon_set.target_plugin; `XALIGN 0.0]
               end else if target.target_type = External then begin
-                renderer_pixbuf#set_properties [`VISIBLE true; `PIXBUF (??? Icons.etask_16); `XALIGN 0.0]
+                renderer_pixbuf#set_properties [`VISIBLE true; `TEXT Icon_set.target_external; `XALIGN 0.0]
               end else begin
-                renderer_pixbuf#set_properties [`VISIBLE true; `PIXBUF (??? ((*if target.is_fl_package then Icons.findlib else*) Icons.library)); `XALIGN 0.0]
+                renderer_pixbuf#set_properties [`VISIBLE true; `TEXT Icon_set.target_library; `XALIGN 0.0]
               end;
               renderer_pixbuf2#set_properties [`VISIBLE target.is_fl_package];
           | ETask et ->
               renderer#set_properties [`MARKUP (if et.et_visible && (not et.et_readonly) then et.et_name else "<i>" ^ et.et_name ^ "</i>")];
-              renderer_pixbuf#set_properties [`VISIBLE true; `PIXBUF (??? Icons.etask_16); `XALIGN 0.0];
+              renderer_pixbuf#set_properties [`VISIBLE true; `TEXT Icon_set.target_external_task; `XALIGN 0.0];
               renderer_pixbuf2#set_properties [`VISIBLE false];
         end
       with Not_found -> ()
@@ -565,11 +565,3 @@ and signals ~selection_changed ~removed ~add_target ~add_etask =
     method add_target = add_target#connect ~after
     method add_etask = add_etask#connect ~after
   end
-
-
-
-
-
-
-
-

@@ -30,10 +30,11 @@ open Preferences
 class widget ~editor ?(callback=ignore) ~project ?page_num ?packing ?show () =
   let width = 165 in
   let box = GPack.vbox ?packing ~spacing:5 () in
-  let notebook = GPack.notebook ~packing:(box#pack ~fill:true ~expand:true) () in
+  let stack = GPack.stack ~transition_type:`CROSSFADE ~packing:(box#pack ~fill:true ~expand:true) () in
+  let switcher = GPack.stack_switcher ~stack:stack#as_stack() in
   (* General tab *)
   let gbox = GPack.vbox ~border_width:8 ~spacing:8 () in
-  let _ = notebook#append_page ~tab_label:(GMisc.label ~text:"General" ())#coerce gbox#coerce in
+  let _ = stack#add_titled gbox#coerce "general" "General" in
   let entry_box = GPack.vbox ~border_width:0 ~spacing:3 ~packing:(gbox#pack ~expand:false ~fill:false) () in
   let mk_entry (ebox : GPack.box) label entry =
     let box = GPack.hbox ~spacing:3 ~packing:(ebox#pack ~expand:false) () in
@@ -107,8 +108,7 @@ class widget ~editor ?(callback=ignore) ~project ?page_num ?packing ?show () =
   in
   (** Targets Tab *)
   let target_box = GPack.vbox ~spacing:8 ~border_width:8 () in
-  let _ = notebook#append_page
-      ~tab_label:(GMisc.label ~text:"Targets" ())#coerce target_box#coerce in
+  let _ = stack#add_titled target_box#coerce "targets" "Targets" in
   let hbox = GPack.hbox ~spacing:8 ~packing:target_box#add () in
   let target_list = new Target_list.view ~editor ~project ~packing:hbox#pack () in
   let _ =
@@ -137,8 +137,8 @@ class widget ~editor ?(callback=ignore) ~project ?page_num ?packing ?show () =
               set_title "Target";
               Gmisclib.Idle.add (fun () -> target_page#set_target tg);
               Gmisclib.Idle.add begin fun () ->
-                if not (target_page#misc#get_flag `SENSITIVE) then (target_page#misc#set_sensitive true);
-                if not (target_page#misc#get_flag `VISIBLE) then begin
+                if not (target_page#sensitive) then (target_page#misc#set_sensitive true);
+                if not (target_page#has_focus) then begin
                   etask_page#misc#hide ();
                   target_page#misc#show ();
                 end
@@ -148,7 +148,7 @@ class widget ~editor ?(callback=ignore) ~project ?page_num ?packing ?show () =
               Gmisclib.Idle.add (fun () -> etask_page#set_task et);
               Gmisclib.Idle.add begin fun () ->
                 (*                if not (etask_page#misc#get_flag `SENSITIVE) then (etask_page#misc#set_sensitive true);*)
-                if not (etask_page#misc#get_flag `VISIBLE) then begin
+                if not (etask_page#visible) then begin
                   target_page#misc#hide ();
                   etask_page#misc#show ();
                 end;
@@ -176,8 +176,7 @@ class widget ~editor ?(callback=ignore) ~project ?page_num ?packing ?show () =
   (** Runtime Configurations Tab *)
   let runtime_box = GPack.vbox ~spacing:8 ~border_width:8 () in
   let runtime_tab_label = GMisc.label ~text:"Executables" () in
-  let _ = notebook#append_page
-      ~tab_label:runtime_tab_label#coerce runtime_box#coerce in
+  let _ = stack#add_titled runtime_box#coerce "executables" "Executables" in
   let hbox = GPack.hbox ~spacing:8 ~packing:runtime_box#add () in
   let rconf_page = new Rconf_page.view ~target_list ~packing:(hbox#pack ~from:`END ~expand:true ~fill:true) () in
   let rconf_list = new Rconf_list.view ~target_list ~editor ~project ~page:rconf_page ~packing:hbox#pack () in
@@ -200,14 +199,14 @@ class widget ~editor ?(callback=ignore) ~project ?page_num ?packing ?show () =
       window#set_border_width 5;
       let label = GMisc.label ~text ~packing:window#vbox#add () in
       let fd = Gtk_util.increase_font_size ~increment:(-2) label#coerce in
-      Pango.Font.set_family fd "monospace";
+      fd#modify ~family:"monospace" ();
       label#misc#modify_font fd;
       match window#run () with _ -> window#destroy()
     end in
   object (self)
     inherit GObj.widget box#as_widget
 
-    val project_changed = new project_changed ()
+    val project_saved = new project_saved ()
     val project_name_changed = new project_name_changed ()
     val show = new show ()
 
@@ -226,29 +225,28 @@ class widget ~editor ?(callback=ignore) ~project ?page_num ?packing ?show () =
       desc_entry#set_text project.description;
       author_entry#set_text project.author;
       version_entry#set_text project.version;
-      home_entry#set_text project.root;
-      ignore (chooser#set_current_folder (Filename.dirname project.root));
-      src_entry#set_text (project.root // Prj.default_dir_src);
-      bak_entry#set_text (project.root // Prj.default_dir_bak);
+      home_entry#set_text project.local.root;
+      ignore (chooser#set_current_folder (Filename.dirname project.local.root));
+      src_entry#set_text (project.local.root // Prj.default_dir_src);
+      bak_entry#set_text (project.local.root // Prj.default_dir_bak);
       doc_entry#set_text "";
-      GtkThread2.async ocaml_home#reset ();
       check_autocomp_enabled#set_active project.autocomp_enabled;
       range_box#misc#set_sensitive (check_autocomp_enabled#active);
       entry_autocomp_cflags#misc#set_sensitive (check_autocomp_enabled#active);
       range_autocomp_delay#adjustment#set_value (project.autocomp_delay *. 1000.);
       entry_autocomp_cflags#set_text project.autocomp_cflags;
-      GtkThread2.async target_list#reset ();
-      GtkThread2.async rconf_list#reset ();
+      GtkThread.async target_list#reset ();
+      GtkThread.async rconf_list#reset ();
 
     method save () =
       try
-        Project.set_ocaml_home ~ocamllib:ocaml_home#ocamllib project;
+        (*Project.set_ocaml_env project;*)
         project.encoding         <- (match entry_encoding#entry#text with "Default" -> None | enc -> Some enc);
         project.name             <- name_entry#text;
         project.description      <- desc_entry#text;
         project.author           <- author_entry#text;
         project.version          <- version_entry#text;
-        project.root             <- home_entry#text;
+        project.local.root             <- home_entry#text;
         project.autocomp_enabled <- check_autocomp_enabled#active;
         project.autocomp_delay   <- range_autocomp_delay#adjustment#value /. 1000.;
         project.autocomp_cflags  <- entry_autocomp_cflags#text;
@@ -260,7 +258,7 @@ class widget ~editor ?(callback=ignore) ~project ?page_num ?packing ?show () =
         callback project;
         GtkThread.sync (Project.save ~editor) project;
         GtkThread.async Project.refresh project;
-        GtkThread.sync project_changed#call project;
+        GtkThread.sync project_saved#call ();
         (*  *)
         GtkThread.sync target_page#set_changed false;
         Gmisclib.Idle.add target_list#reset;
@@ -270,13 +268,8 @@ class widget ~editor ?(callback=ignore) ~project ?page_num ?packing ?show () =
         end else begin
           List.iter begin fun page ->
             page#compile_buffer ?join:None ();
-            page#error_indication#remove_tag();
-            page#global_gutter#misc#draw (Some (Gdk.Rectangle.create
-                                                  ~x:page#global_gutter#misc#allocation.Gtk.x
-                                                  ~y:page#global_gutter#misc#allocation.Gtk.y
-                                                  ~width:page#global_gutter#misc#allocation.Gtk.width
-                                                  ~height:page#global_gutter#misc#allocation.Gtk.height
-                                               )) end editor#pages;
+            page#error_manager#remove_tag();
+          end editor#pages;
         end
       with
       | Project.Project_already_exists path ->
@@ -284,18 +277,18 @@ class widget ~editor ?(callback=ignore) ~project ?page_num ?packing ?show () =
                                 "\" already exists.\nPlease choose another name for your project.") self
       | ex -> Dialog.display_exn ~parent:self ex
 
-    method goto_page = notebook#goto_page
+    method goto_page = stack#set_visible_child_name
 
-    method connect = new signals ~project_changed ~project_name_changed ~show
+    method connect = new signals ~project_saved ~project_name_changed ~show
 
     initializer
       self#reset();
-      if Sys.file_exists project.root then begin
+      if Sys.file_exists project.local.root then begin
         name_entry#set_editable false;
         home_choose#misc#set_sensitive false;
       end else begin
-        notebook#remove target_box#coerce;
-        notebook#remove runtime_box#coerce;
+        stack#remove target_box#coerce;
+        stack#remove runtime_box#coerce;
       end;
       (* Entries *)
       let signal_name_entry_changed = ref None in
@@ -319,28 +312,31 @@ class widget ~editor ?(callback=ignore) ~project ?page_num ?packing ?show () =
       ignore (button_apply#connect#clicked ~callback:(fun () -> Gmisclib.Idle.add self#save));
       ignore (button_ok#connect#clicked ~callback:(fun () -> button_close#clicked(); self#save()));
       (* *)
-      notebook#goto_page 0;
+      stack#set_visible_child gbox#coerce;
       (*    notebook#connect#switch_page ~callback:begin fun num ->
             if num = 2 && target_page#changed then (GtkSignal.stop_emit(); notebook#goto_page 1)
             end;*)
       ignore (target_page#connect#changed ~callback:begin fun () ->
           Gmisclib.Idle.add (fun () -> GtkBase.Widget.queue_draw target_list#view#as_widget);
         end);
-      Gaux.may page_num ~f:notebook#goto_page;
+      Gaux.may page_num ~f:stack#set_visible_child_name;
+
+    method stack = stack
+    method switcher = switcher
 
   end
 
-and project_changed () = object inherit [Prj.t] GUtil.signal () end
+and project_saved () = object inherit [unit] GUtil.signal () end
 and project_name_changed () = object inherit [string] GUtil.signal () end
 and show () = object inherit [unit] GUtil.signal () end
 
-and signals ~project_changed ~project_name_changed ~show =
+and signals ~project_saved ~project_name_changed ~show =
   object
     inherit GUtil.ml_signals [
-        project_changed#disconnect;
+        project_saved#disconnect;
         project_name_changed#disconnect;
         show#disconnect]
-    method project_changed = project_changed#connect ~after
+    method project_saved = project_saved#connect ~after
     method project_name_changed = project_name_changed#connect ~after
     method show = show#connect ~after
   end
@@ -348,9 +344,16 @@ and signals ~project_changed ~project_name_changed ~show =
 (** create *)
 let create ~editor ?callback ?new_project ?page_num ?show () =
   let project = match new_project with None -> editor#project | Some p -> p in
-  let window = GWindow.window ~modal:false ~title:("Project \""^project.name^"\"")
-      ~icon:(??? Icons.oe) ~border_width:5 ~position:`CENTER ~show:false () in
+  let window = GWindow.window ~modal:false ~title:(sprintf "Project %s" project.name)
+      ~border_width:5 ~position:`CENTER ~show:false () in
   let widget = new widget ~editor ~packing:window#add ~project ?callback ?page_num ?show () in
+  let headerbar = GPack.header_bar
+      ~title:window#title
+      ~custom_title:widget#switcher#coerce
+      ~decoration_layout:":close"
+      ~show_close_button:true ()
+  in
+  window#set_titlebar headerbar#coerce;
   ignore (widget#button_close#connect#clicked ~callback:window#misc#hide);
   ignore (widget#connect#project_name_changed ~callback:begin fun name ->
       window#set_title (replace_all ["\".*\"", "\"" ^ name ^ "\""] window#title)
@@ -361,27 +364,5 @@ let create ~editor ?callback ?new_project ?page_num ?show () =
     end);
   Gmisclib.Window.GeometryMemo.add ~key:"project-properties" ~window Preferences.geometry_memo;
   if show = Some true then (window#show());
+  window#resize ~width:1 ~height:1;
   window, widget
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

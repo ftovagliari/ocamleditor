@@ -37,7 +37,7 @@ let get name = List.assoc name cache
 
 let is_mingw = try get "system" = "mingw" with Not_found -> false
 
-let putenv_ocamllib () = Sys.command "unset OCAMLLIB" |> ignore
+let unset_ocamllib () = Sys.command "unset OCAMLLIB" |> ignore
 
 let find_best_compiler compilers =
   try
@@ -72,17 +72,16 @@ let expand_includes =
       ("-I " ^ (String.concat " -I " (split compact))) else ""
 
 (** OCaml Tools *)
-
 let ocamlc ()   = match find_tool `BEST_OCAMLC (get_home ()) with Some x -> x | _ -> failwith "Cannot find 'ocamlc'"
 let ocamlopt () = find_tool `BEST_OCAMLOPT (get_home ())
 let ocamldep () = match find_tool `BEST_OCAMLDEP (get_home ()) with Some x -> x | _ -> failwith "Cannot find 'ocamldep'"
 let ocamldoc () = match find_tool `BEST_OCAMLDOC (get_home ()) with Some x -> x | _ -> failwith "Cannot find 'ocamldoc'"
 let ocaml ()    = match find_tool `OCAML (get_home ()) with Some x -> x | _ -> failwith "Cannot find 'ocaml'"
-let ocamllib () = match Shell.get_command_output ((ocamlc()) ^ " -where") with x :: _ -> x | _ -> ""
+let ocamllib () = match Shell.get_command_output ((ocamlc ()) ^ " -where") with x :: _ -> x | _ -> ""
 
 (** OCaml Version *)
-
-let ocaml_version ?(compiler=ocamlc()) () =
+let ocaml_version () =
+  let compiler = ocamlc () in
   String.concat "\n" (Shell.get_command_output (compiler ^ " -v " ^ redirect_stderr))
 
 (** can_compile_native *)

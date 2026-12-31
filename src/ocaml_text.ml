@@ -29,12 +29,12 @@ let create_shell = ref ((fun () -> failwith "Ocaml_text.create_shell") : unit ->
 let show_messages = ref ((fun () -> failwith "Ocaml_text.show_messages") : unit -> unit)
 
 (** Buffer *)
-class buffer ?project ?file ?(lexical_enabled=false) () =
+class buffer ?file ?(lexical_enabled=false) ?tag_group () =
   let is_ocaml_file filename =
     filename ^^^ ".ml" || filename ^^^ ".mli" || filename ^^^ ".mll" || filename ^^^ ".mly"
   in
   object (self)
-    inherit Text.buffer ?project ?file () as super
+    inherit Text.buffer ?tag_group () as super
     val mutable lexical_enabled = (lexical_enabled || begin
         match file with
         | Some file when is_ocaml_file file#basename -> true
@@ -46,6 +46,7 @@ class buffer ?project ?file ?(lexical_enabled=false) () =
     val mutable select_word_state_init = None
     val mutable last_autocomp_time = 0.0
 
+    method file : Editor_file.file option = file
     method filename = match file with Some fn -> fn#filename | _ -> ""
 
     method is_ocaml_file = is_ocaml_file
@@ -222,19 +223,11 @@ class buffer ?project ?file ?(lexical_enabled=false) () =
     method tag_table_lexical : (GText.tag option) list = lexical_tags
 
     initializer
-      (* Lexical *)
-      (*let ocamldoc_paragraph_enabled =
-        match file with
-          | Some file when file#name ^^ ".ml" -> Oe_config.ocamldoc_paragraph_bgcolor_enabled
-          | _ -> false
-        in*)
-      self#init_tags ();
-      let tag_table = new GText.tag_table self#tag_table in
-      lexical_tags <- List.map (fun x -> Some x) (List.filter_map begin fun n ->
-          match tag_table#lookup n with
+      (*lexical_tags <- List.map (fun x -> Some x) (List.filter_map begin fun n ->
+          match Text_tag.table#lookup n with
           | Some t -> Some (new GText.tag t)
           | _ -> None
-        end !Lexical.tags);
+        end !Lexical.tags);*)
       (* Lexical coloring disabled for undo of indent *)
       let old_lexical = ref lexical_enabled in
       ignore (undo#connect#undo ~callback:begin fun ~name ->
@@ -255,21 +248,38 @@ class buffer ?project ?file ?(lexical_enabled=false) () =
 
 (** View *)
 and view ?project ?buffer () =
-  let buffer = match buffer with None -> new buffer ?project () | Some b -> b in
+  let buffer = match buffer with None -> new buffer () | Some b -> b in
   (* Double-click selects OCaml identifiers; click on a selected range
      reduces the selection to part of the identifier. *)
   let is_two_button_press = ref false in
   object (self)
-    inherit Text.view ?project ~buffer:buffer#as_text_buffer ()
+    inherit Text.view ~buffer:buffer#as_text_buffer ()
     val mutable popup = None
     val mutable smart_click = true;
     val mutable select_enclosing_expr = None
 
     initializer
       select_enclosing_expr <- Some (new Enclosing_expr.manager ~ocaml_view:self);
-      self#create_highlight_current_line_tag(); (* recreate current line tag after code folding highlight to draw it above *)
       self#event#connect#button_release ~callback:self#button_release_handler |> ignore;
-      self#event#connect#button_press ~callback:self#button_press_handler |> ignore
+      self#event#connect#button_press ~callback:self#button_press_handler |> ignore;
+      self#event#connect#key_press ~callback:begin fun ev ->
+        let key = GdkEvent.Key.keyval ev in
+        if key = GdkKeysyms._Tab then begin
+          let ocp_indent_applied =
+            (match buffer#file with Some file when not (file#filename ^^^ ".ml") && not (file#filename ^^^ ".mli") -> false | _ -> true) &&
+            if Oe_config.ocp_indent_tab_key_enabled then
+              match project with
+              | Some project -> Ocp_indent.indent ~project ~view:self `SELECTION
+              | _ -> false
+            else false
+          in
+          if not ocp_indent_applied then begin
+            self#tbuffer#indent ?decrease:None ();
+            self#draw_current_line_background ?force:(Some true) (self#buffer#get_iter `INSERT);
+          end;
+          true
+        end else false
+      end |> ignore;
 
     method obuffer = buffer
 
@@ -382,12 +392,12 @@ and view ?project ?buffer () =
           if comp <> 0 then begin
             self#comment_selection ();
           end else if select_nearest then begin
-            match Comments.nearest (Comments.scan (tb#get_text ())) pos with
+            match Comment.nearest (Comment.scan_positions (buffer#get_text())) (stop#line + 1) stop#line_index with
             | None -> ()
-            | Some (b, e) ->
-                let i, s = if abs(pos - b) <= abs(pos - e) then b, e else e, b in
-                tb#select_range (tb#get_iter_at_char s) (tb#get_iter_at_char i);
-                self#scroll_lazy (tb#get_iter `INSERT);
+            | Some c ->
+                let open Comment in
+                tb#select_range (tb#get_iter (`LINECHAR (c.start_line - 1, c.start_col))) (tb#get_iter (`LINECHAR (c.stop_line - 1, c.stop_col)));
+                self#scroll_to_iter (tb#get_iter `INSERT) |> ignore;
           end else begin
             buffer#move_mark `SEL_BOUND ~where:((tb#get_iter `INSERT)#set_line_offset 0);
             buffer#move_mark `INSERT ~where:(tb#get_iter `SEL_BOUND)#forward_to_line_end;

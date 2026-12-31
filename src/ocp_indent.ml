@@ -23,21 +23,16 @@ open Option_syntax
 
 let ( // ) = Filename.concat
 
-let file_exists files =
-  let exception File_found of string in
-  try
-    List.iter (fun file -> if Sys.file_exists file then raise (File_found file)) files;
-    None
-  with File_found file -> Some file
+let file_exists = List.find_opt Sys.file_exists
 
 let find_ocp_indent_config' project =
-  let root = Prj.(project.root) in
+  let root = Prj.(project.local.root) in
   let+ config_file = file_exists [ root // "src" // ".ocp-indent"; root // ".ocp-indent" ] in
   try
     Some (Printexc.print File_util.read config_file |> Buffer.contents)
   with _ -> None
 
-let find_ocp_indent_config = Utils.Memo.fast ~f:find_ocp_indent_config'
+let find_ocp_indent_config = Utils.Memo.create find_ocp_indent_config'
 
 let indent_config ~project ~pref ?(syntaxes=[]) () =
   Approx_lexer.disable_extensions ();

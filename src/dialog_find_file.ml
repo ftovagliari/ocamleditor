@@ -28,7 +28,7 @@ open Preferences
 let filter =
   let include_filenames =
     List.map (!~~)
-      ["README"; "INSTALL"; "NEWS"; "BUGS"; "CONTRIB"; "Makefile"; "TODO"; "AUTHORS"; "ChangeLog"; "META"; "ocamleditor_opam"]
+      ["README"; "README[.]md"; "INSTALL"; "NEWS"; "BUGS"; "CONTRIB"; "Makefile"; "TODO"; "AUTHORS"; "ChangeLog"; "META"; "ocamleditor_opam"]
   in
   fun filename ->
     filename ^^^ ".ml"  ||
@@ -45,18 +45,18 @@ let filter =
       with Not_found -> false
     end include_filenames;;
 
-let pixbuf_open_in_editor () = (??? Icons.button_close)
+let icon_open_in_editor () = Icon_set.tab_close
 
 let help = "<small>Press \"<tt>Ctrl+Return</tt>\" to toggle open/close; press \"<tt>F3</tt>\" to move focus to the search entry; press \"<tt>Ctrl+Shift+L</tt>\" to show the list of files currently open in the editor.</small>";;
 
 (** create *)
 let create ?(all=true) ~(editor : Editor.editor) ~roots () =
   let title                = if all then "Find File" else "Select File" in
-  let window               = GWindow.window ~title ~icon:(??? Icons.oe) ~height:500 ~modal:true ~decorated:false ~position:`CENTER_ALWAYS ~border_width:1 ~show:false () in
+  let window               = GWindow.window ~title ~height:500 ~modal:true ~decorated:false ~position:`CENTER_ALWAYS ~border_width:2 ~show:false () in
   let _                    = Gmisclib.Window.GeometryMemo.add ~key:"dialog-find-file" ~window Preferences.geometry_memo in
   let _                    = window#set_skip_taskbar_hint true in
   let _                    = window#set_skip_pager_hint true in
-  let _                    = window#misc#modify_bg [`NORMAL, `COLOR (window#misc#style#bg `SELECTED)] in
+  let _ = window#misc#style_context#add_class "dialog-window"in
   let ebox                 = GBin.event_box ~packing:window#add () in
   let _                    = window#set_focus_on_map true in
   let vbox                 = GPack.vbox ~spacing:5 ~border_width:5 ~packing:ebox#add () in
@@ -87,9 +87,9 @@ let create ?(all=true) ~(editor : Editor.editor) ~roots () =
       File_history.clear editor#file_history;
     end);
   ignore (button_done#connect#clicked ~callback:(fun () -> window#misc#hide(); window#destroy()));
-  let pixbuf = pixbuf_open_in_editor () in
+  let pixbuf = icon_open_in_editor () in
   quick_file_chooser#set_default_choose_func begin fun ~filename ~has_cursor ->
-    ignore (editor#open_file ~active:has_cursor ~scroll_offset:0 ~offset:0 ?remote:None filename);
+    ignore (editor#open_file ~active:has_cursor ~offset:0 ?remote:None filename);
     `set pixbuf;
   end;
   ignore (button_open#connect#clicked ~callback:begin fun () ->
@@ -152,13 +152,13 @@ let create ?(all=true) ~(editor : Editor.editor) ~roots () =
         with Unix.Unix_error _ -> false, false
       end;
     in
-    if changed then Some (??? Icons.save_14) else (if opened then Some (pixbuf_open_in_editor ()) else None)
+    if changed then Some Icon_set.toolbar_save else (if opened then Some (icon_open_in_editor ()) else None)
   in
   let update_icons () =
-    GtkThread2.sync quick_file_chooser#reset_icons ();
+    GtkThread.sync quick_file_chooser#reset_icons ();
     let filenames = List.map (fun p -> p#get_filename) editor#pages in
     List.iter begin fun filename ->
-      GtkThread2.sync begin fun () ->
+      GtkThread.sync begin fun () ->
         match quick_file_chooser#get_path ~filename with
         | Some path ->
             let row = quick_file_chooser#model#get_iter path in
@@ -183,8 +183,8 @@ let create ?(all=true) ~(editor : Editor.editor) ~roots () =
               let is_closed = editor#dialog_confirm_close page in
               if is_closed then `clear else `ignore
           | _ ->
-              ignore (editor#open_file ~active:has_cursor ~scroll_offset:0 ~offset:0 ?remote:None filename);
-              `set (pixbuf_open_in_editor ())
+              ignore (editor#open_file ~active:has_cursor ~offset:0 ?remote:None filename);
+              `set (icon_open_in_editor ())
         end ();
         true
       end else if key = GdkKeysyms._Return then begin

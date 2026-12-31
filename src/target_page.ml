@@ -32,7 +32,7 @@ let mk_target_filenames project filenames =
   let size = 48 in
   let width, height = size, size in
   let scaled = GdkPixbuf.create ~width ~height ~has_alpha:true () in
-  GdkPixbuf.scale ~dest:scaled ~width ~height Icons.logo;
+  GdkPixbuf.scale ~dest:scaled ~width ~height Logo.logo;
   let pixbuf = GdkPixbuf.create ~width ~height ~has_alpha:true () in
   GdkPixbuf.saturate_and_pixelate ~saturation:0.0 ~pixelate:true ~dest:pixbuf scaled;
   pixbuf*)
@@ -114,7 +114,7 @@ class view ~project ~target_list ?packing () =
       chooser#set_select_multiple true;
       chooser#add_filter filter_ml;
       chooser#set_filter filter_ml;
-      chooser#set_current_folder (Project.path_src project) |> ignore;
+      chooser#set_current_folder (Project.Path.src project) |> ignore;
       create_button_filter_topmods chooser;
       match chooser#run () with
       | `OK ->
@@ -125,7 +125,7 @@ class view ~project ~target_list ?packing () =
     end in
   (** Install path for library *)
   let box = GPack.vbox ~packing:lbox#pack () in
-  let ocamllib = project.Prj.ocamllib in
+  let ocamllib = project.Prj.local.Prj.ocamllib in
   let markup = sprintf "Installation path, relative to the standard library directory (<small><tt>%s</tt></small>) " ocamllib in
   let _ = GMisc.label ~markup ~xalign:0.0 ~packing:box#pack () in
   let hbox = GPack.hbox ~spacing:3 ~packing:box#pack () in
@@ -165,7 +165,7 @@ class view ~project ~target_list ?packing () =
       chooser#set_select_multiple false;
       chooser#add_filter filter_ml;
       chooser#set_filter filter_ml;
-      chooser#set_current_folder (Project.path_src project) |> ignore;
+      chooser#set_current_folder (Project.Path.src project) |> ignore;
       create_button_filter_topmods chooser;
       match chooser#run () with
       | `OK ->
@@ -246,7 +246,8 @@ class view ~project ~target_list ?packing () =
 
   (** Dependencies Tab *)
   let vbox = GPack.vbox ~border_width:8 ~spacing:13 () in
-  let _ = nb#append_page ~tab_label:(GMisc.label ~text:"Target Dependencies" ())#coerce vbox#coerce in
+  let label_tg_deps = GMisc.label ~markup:"Target Dependencies" () in
+  let _ = nb#append_page ~tab_label:label_tg_deps#coerce vbox#coerce in
   let widget_deps = Target_page_deps.create ~target_list ~packing:vbox#add () in
 
   (** Conditions Tab *)
@@ -550,9 +551,15 @@ class view ~project ~target_list ?packing () =
       check_inline#misc#set_sensitive target.opt;
       entry_inline#misc#set_sensitive (target.opt && check_inline#active);
 
+    method private update_deps_label () =
+      let n = List.length (widget_deps#get ()) in
+      let sup = if n = 0 then "<sup><span alpha='1%'>0</span></sup>" else sprintf "<sup>%d</sup>" n in
+      label_tg_deps#set_label (sprintf "Target Dependencies %s" sup)
+
     method private update update_func () =
       Gaux.may target ~f:begin fun tg ->
         update_func tg;
+        self#update_deps_label ();
         build_settings_vbox#misc#set_sensitive (tg.target_type <> External && not tg.readonly);
         check_is_fl_package#misc#set_sensitive (tg.target_type <> External && not tg.readonly);
         target_vbox#misc#set_sensitive (not tg.readonly);
@@ -566,6 +573,7 @@ class view ~project ~target_list ?packing () =
       signals_enabled <- false;
       target <- Some tg;
       widget_deps#set tg;
+      self#update_deps_label ();
       entry_name#set_text tg.name;
       entry_descr#set_text tg.descr;
       combo_comp#set_active (match tg.byt, tg.opt with

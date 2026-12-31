@@ -64,8 +64,8 @@ let get_macros ~get_editor ~get_current_project () =
     | Some page -> (match page#file with None -> "" | Some file -> file#filename)
   in
   let macros = [
-    "$(project_home)", project.root;
-    "$(project_source)", (project.root // Prj.default_dir_src);
+    "$(project_home)", project.local.root;
+    "$(project_source)", (project.local.root // Prj.default_dir_src);
     "$(project_name)", project.name;
     "$(current_filename)", current_filename;
     "$(current_filename_dir)", (Filename.dirname current_filename);
@@ -79,7 +79,7 @@ let create ~get_editor ~get_current_project () =
   let macros, macros_help, translate_macro = get_macros ~get_editor ~get_current_project () in
   (* Tools *)
   let tools = ref (read ()) in
-  let window = GWindow.window ~type_hint:`DIALOG ~icon:(??? Icons.oe) ~width:640 ~height:400
+  let window = GWindow.window ~type_hint:`DIALOG ~width:640 ~height:400
       ~title:"Configure External Tools" ~position:`CENTER ~modal:true ~show:false () in
   Gmisclib.Window.GeometryMemo.add ~key:"dialog-external-tools" ~window Preferences.geometry_memo;
   window#show();

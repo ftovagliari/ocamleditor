@@ -1,7 +1,6 @@
 let colorize_buffer (view : Ocaml_text.view) =
   let buffer = view#obuffer in
   if buffer#lexical_enabled then begin
-    buffer#init_tags ();
     let buffer = (buffer :> GText.buffer) in
     let colorize start stop () = Lexical.tag ~start ~stop buffer in
     let vstart, vstop, vlines =
@@ -12,7 +11,7 @@ let colorize_buffer (view : Ocaml_text.view) =
       let stop, _ = view#get_line_at_y (y0 + h0) in
       let stop = stop#forward_line in
       start, stop, stop#line - start#line
-    in
+    in 
     colorize vstart vstop ();
     let steps = ref [] in
     let make_steps start stop =

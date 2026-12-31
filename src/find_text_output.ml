@@ -48,34 +48,34 @@ class widget
   let toolbar           = GButton.toolbar ~style:`ICONS ~orientation:`HORIZONTAL ~packing:vbox#pack () in
   let _                 = toolbar#set_icon_size `MENU in
   let button_stop       = GButton.tool_button ~packing:toolbar#insert () in
-  let _                 = button_stop#set_label_widget (Gtk_util.label_icon ~color:"red" "\u{f04d}")#coerce in
+  let _                 = button_stop#set_label_widget (Gtk_util.label_icon ~color:"red" Icon_set.search_stop)#coerce in
   let _                 = GButton.separator_tool_item ~packing:toolbar#insert () in
   let button_prev_file  = GButton.tool_button ~packing:toolbar#insert () in
-  let _                 = button_prev_file#set_label_widget (Gtk_util.label_icon "\u{ea9b}")#coerce in
+  let _                 = button_prev_file#set_label_widget (Gtk_util.label_icon Icon_set.search_prev_page)#coerce in
   let _                 = button_prev_file#misc#set_tooltip_text "Previous file" in
   let button_prev_line  = GButton.tool_button ~packing:toolbar#insert () in
-  let _                 = button_prev_line#set_label_widget (Gtk_util.label_icon "\u{eab5}")#coerce in
+  let _                 = button_prev_line#set_label_widget (Gtk_util.label_icon Icon_set.search_prev_line)#coerce in
   let _                 = button_prev_line#misc#set_tooltip_text "Previous line" in
   let button_next_line  = GButton.tool_button ~packing:toolbar#insert () in
-  let _                 = button_next_line#set_label_widget (Gtk_util.label_icon "\u{eab6}")#coerce in
+  let _                 = button_next_line#set_label_widget (Gtk_util.label_icon Icon_set.search_next_line)#coerce in
   let _                 = button_next_line#misc#set_tooltip_text "Next line" in
   let button_next_file  = GButton.tool_button ~packing:toolbar#insert () in
-  let _                 = button_next_file#set_label_widget (Gtk_util.label_icon "\u{ea9c}")#coerce in
+  let _                 = button_next_file#set_label_widget (Gtk_util.label_icon Icon_set.search_next_page)#coerce in
   let _                 = button_next_file#misc#set_tooltip_text "Next file" in
   let _                 = GButton.separator_tool_item ~packing:toolbar#insert () in
   let button_remove     = GButton.tool_button ~packing:toolbar#insert () in
-  let _                 = button_remove#set_label_widget (Gtk_util.label_icon "\u{eb3b}")#coerce in
+  let _                 = button_remove#set_label_widget (Gtk_util.label_icon Icon_set.search_remove)#coerce in
   let _                 = button_remove#misc#set_tooltip_text "Remove entry" in
   let _                 = GButton.separator_tool_item ~packing:toolbar#insert () in
   let button_restart    = GButton.tool_button ~packing:toolbar#insert () in
-  let _                 = button_restart#set_label_widget (Gtk_util.label_icon "\u{eb37}")#coerce in
+  let _                 = button_restart#set_label_widget (Gtk_util.label_icon Icon_set.search_repeat)#coerce in
   let _                 = button_restart#misc#set_tooltip_text "Repeat current search" in
   let button_new_search = GButton.tool_button ~packing:toolbar#insert () in
-  let _                 = button_new_search#set_label_widget (Gtk_util.label_icon "\u{f422}")#coerce in
+  let _                 = button_new_search#set_label_widget (Gtk_util.label_icon Icon_set.search_new)#coerce in
   let _                 = button_new_search#misc#set_tooltip_text "New search" in
   let _                 = GButton.separator_tool_item ~packing:toolbar#insert () in
   let button_detach     = GButton.tool_button ~label:"Detach" ~packing:toolbar#insert () in
-  let _                 = button_detach#set_label_widget (Gtk_util.label_icon "\u{eb23}")#coerce in
+  let _                 = button_detach#set_label_widget (Gtk_util.label_icon Icon_set.detach_window)#coerce in
   let _                 = GButton.separator_tool_item ~packing:toolbar#insert () in
   let item_message      = GButton.tool_item ~packing:toolbar#insert () in
   let label_message     = GMisc.label ~packing:item_message#add () in
@@ -88,7 +88,6 @@ class widget
   let preview           = new Ocaml_text.view ~buffer:tbuf () in
   let _                 = Preferences_apply.apply (preview :> Text.view) Preferences.preferences#get in
   let _                 = rsw#add preview#coerce in
-  let _                 = tbuf#create_tag ~name:"find_text_result_line" [] in
   (*  *)
   let cols              = new GTree.column_list in
   let col_file          = cols#add Gobject.Data.string in
@@ -97,7 +96,6 @@ class widget
   let model             = GTree.list_store cols in
   let view              = GTree.view ~model:model ~headers_clickable:true ~packing:lsw#add () in
   let _                 = view#misc#set_property "enable-grid-lines" (`INT 3) in
-  let _                 = Gaux.may !Gtk_theme.find_text_output_font_condensed ~f:view#misc#modify_font_by_name in
   let renderer          = GTree.cell_renderer_text [(*`STRETCH `CONDENSED*) `YPAD 0] in
   let vc_file           = GTree.view_column ~title:"File" ~renderer:(renderer, ["text", col_file]) () in
   let vc_hits           = GTree.view_column ~title:"Hits" ~renderer:(renderer, ["text", col_hits]) () in
@@ -124,9 +122,8 @@ class widget
     val mutable current_line_selected = None
     val mutable n_rows = 0
 
-    (*method parent_changed messages = ()*)
-
     initializer
+      toolbar#misc#style_context#add_class "search-results-toolbar";
       ignore (button_detach#connect#clicked ~callback:(fun () -> self#detach button_detach));
       ignore (self#connect_detach#detached ~callback:begin fun _ ->
           Gaux.may (preview#get_window `TEXT) ~f:(fun w -> Gdk.Window.set_cursor w (Gdk.Cursor.create `ARROW))
@@ -138,9 +135,9 @@ class widget
       vc_hits#set_sort_column_id 1;
       vc_path#set_sort_column_id 2;
       preview#set_smart_click false;
-      let current_line_border_color = ColorOps.name_of_gdk (Preferences.editor_tag_color "highlight_current_line") in
-      let current_line_color = ColorOps.name_of_gdk (Preferences.editor_tag_bg_color "highlight_current_line") in
-      preview#options#set_highlight_current_line (Some (current_line_border_color, current_line_color));
+      let current_line_border_color = ColorOps.name_of_gdk (Preferences.editor_tag_color "current_line_highlight") in
+      let current_line_color = ColorOps.name_of_gdk (Preferences.editor_tag_bg_color "current_line_highlight") in
+      preview#options#set_current_line_highlight (Some (current_line_border_color, current_line_color));
       preview#options#set_show_line_numbers false;
       preview#options#set_show_markers false;
       preview#options#set_current_line_border_color (`NAME current_line_border_color);
@@ -158,27 +155,10 @@ class widget
               end
           | _ -> ()
         end);
-      let bgcolor =
-        match fst Oe_config.find_text_output_highlight with
-        | `DEFAULT -> [`BACKGROUND_GDK (preview#misc#style#bg `ACTIVE)]
-        | `NAME name -> [`BACKGROUND name]
-        | `NONE -> []
-      in
-      let fgcolor =
-        match snd Oe_config.find_text_output_highlight with
-        | `DEFAULT -> [`FOREGROUND_GDK (preview#misc#style#fg `ACTIVE)]
-        | `NAME name -> [`FOREGROUND name]
-        | `NONE -> []
-      in
-      let _ = tbuf#create_tag ~name:"find_text_result_hit" (bgcolor @ fgcolor) in
-      let _ = tbuf#create_tag ~name:"find_text_result_linenum"
-          [`FOREGROUND (?? Oe_config.find_text_output_linenumber_fgcolor); `WEIGHT `NORMAL;
-           `BACKGROUND_FULL_HEIGHT_SET true; `SCALE `SMALL;] in
-      let _ = tbuf#create_tag ~name:"find_text_insensitive"
-          [`FOREGROUND "#b0b0b0"; `STYLE `ITALIC] in
-      let tag_test = tbuf#create_tag ~name:"test" [`FOREGROUND "green"; `STYLE `ITALIC] in
-      Gmisclib.Util.set_tag_paragraph_background tag_test "yellow";
-      let _ = Gaux.may (preview#get_window `TEXT) ~f:(fun w -> Gdk.Window.set_cursor w (Gdk.Cursor.create `ARROW)) in
+      preview#event#connect#after#button_release ~callback:begin fun _ ->
+        Gaux.may (preview#get_window `TEXT) ~f:(fun w -> Gdk.Window.set_cursor w (Gdk.Cursor.create `ARROW));
+        false
+      end |> ignore;
       (*  *)
       ignore (button_remove#connect#clicked ~callback:self#remove_entry);
       ignore (button_stop#connect#clicked ~callback:(fun () -> canceled <- true));
@@ -229,9 +209,9 @@ class widget
       sigids <- [];
       List.iter (fun f -> try f () with GText.No_such_mark _ -> ()) delete_marks;
       delete_marks <- [];
-      GtkThread2.sync model#clear ();
-      GtkThread2.sync tbuf#set_text "";
-      GtkThread2.sync label_message#set_text "";
+      GtkThread.sync model#clear ();
+      GtkThread.sync tbuf#set_text "";
+      GtkThread.sync label_message#set_text "";
       current_line_selected <- None;
 
     method new_search () = dialog#present();
@@ -289,11 +269,15 @@ class widget
     method restart () = ignore (Thread.create (fun () -> self#find ?all:find_all ()) ())
 
     (** find *)
+    method find_async ?all () =
+      Async.create ~name:__FUNCTION__ (fun () -> self#find ?all ())
+      |> Async.start
+
     method find ?all () =
       if String.length self#options.text_find#get > 0 then begin
         self#clear();
         find_all <- all;
-        GtkThread2.sync begin fun () ->
+        GtkThread.sync begin fun () ->
           button_stop#misc#set_sensitive true;
           button_restart#misc#set_sensitive false;
           button_prev_file#misc#set_sensitive false;
@@ -308,14 +292,14 @@ class widget
         begin
           try
             if all <> (Some false) then begin
-              GtkThread2.sync search_started#call ();
+              GtkThread.async search_started#call ();
               begin
                 match buffer with
                 | None ->
                     (* Search  *)
                     self#find_in_path (*begin
                                         match *)self#options.path(* with
-                                                                    | Project_source -> Project.path_src project
+                                                                    | Project_source -> Project.Path.src project
                                                                     | Specified path -> path
                                                                     | Only_open_files -> assert false
                                                                     end*)
@@ -323,22 +307,22 @@ class widget
                     (* Search  *)
                     self#find_in_buffer buffer;
               end;
-              GtkThread2.sync begin fun () ->
+              GtkThread.sync begin fun () ->
                 button_stop#misc#set_sensitive false;
                 label_message#set_text "Please wait...";
               end ();
-              if all <> (Some false) then (GtkThread2.sync self#display ());
-              GtkThread2.sync search_finished#call ();
+              if all <> (Some false) then (GtkThread.sync self#display ());
+              GtkThread.sync search_finished#call ();
             end else begin
               let view = match editor#get_page `ACTIVE with Some p -> (p#view :> Text.view) | _ -> assert false in
               (* Search  *)
-              GtkThread2.sync begin fun () ->
+              GtkThread.sync begin fun () ->
                 Find_text_in_buffer.find self#options.direction ~view ~canceled:(fun () -> self#canceled)
               end ();
             end;
-          with Canceled -> (GtkThread2.sync self#display ())
+          with Canceled -> (GtkThread.sync self#display ())
         end;
-        GtkThread2.sync begin fun () ->
+        GtkThread.sync begin fun () ->
           button_stop#misc#set_sensitive false;
           button_restart#misc#set_sensitive true;
           button_prev_file#misc#set_sensitive (hits > 0 && buffer = None);
@@ -434,7 +418,7 @@ class widget
           self#find_in_path'
             ~recursive:self#options.recursive
             ?pattern:(Gaux.may_map self#options.pattern ~f:File_util.Regexp.unix_regexp)
-            [Project.path_src project]
+            [Project.Path.src project]
       | Specified spec_path ->
           self#find_in_path'
             ~recursive:self#options.recursive
@@ -497,7 +481,7 @@ class widget
           let pagefile = `FILENAME filename in
           let page = match editor#get_page pagefile with
             | None ->
-                ignore (editor#open_file ~active:false ~scroll_offset:0 ~offset:0 ?remote:None filename);
+                ignore (editor#open_file ~active:false ~offset:0 ?remote:None filename);
                 begin
                   match editor#get_page pagefile with
                   | None -> assert false
@@ -508,10 +492,10 @@ class widget
                 if not page#load_complete then (editor#load_page ?scroll:(Some false) page);
                 page
           in
-          let old_error_indication_enabled = page#error_indication#enabled in
+          let old_error_indication_enabled = page#error_manager#enabled in
           let old_mark_occurrences = page#view#options#mark_occurrences in
           page#view#options#set_mark_occurrences (false, false, "");
-          page#error_indication#set_enabled false;
+          page#error_manager#set_enabled false;
           page#buffer#undo#begin_block ~name:"replace";
           buffers := page#buffer :: !buffers;
           pages := (page, old_mark_occurrences) :: !pages;
@@ -567,7 +551,7 @@ class widget
                     entry_find#set_text text;
                     entry_repl#entry#set_text templ;
                     if not !replace_all && !replace_file = "" then begin
-                      page#view#scroll_lazy (page#view#buffer#get_iter_at_mark (`NAME m1));
+                      page#view#scroll_aligned (page#view#buffer#get_iter_at_mark (`NAME m1));
                       match dialog_confirm_replace#run () with
                       | `SKIP -> ();
                       | `SKIP_FILE -> raise Skip_file;
@@ -581,7 +565,7 @@ class widget
               end;
               incr i;
             end res.lines;
-            page#error_indication#set_enabled old_error_indication_enabled;
+            page#error_manager#set_enabled old_error_indication_enabled;
             replace_file := "";
           with Skip_file -> ()
         end results;
@@ -644,14 +628,14 @@ class widget
     method private select_line iter =
       let where = iter#set_line_offset 0 in
       preview#buffer#place_cursor ~where;
-      preview#buffer#remove_tag_by_name "find_text_result_line"
+      preview#buffer#remove_tag Text_tag.main.find_text_result_line
         ~start:preview#buffer#start_iter ~stop:preview#buffer#end_iter;
       let _ = self#get_selected_result () in
-      preview#buffer#apply_tag_by_name "find_text_result_line"
+      preview#buffer#apply_tag Text_tag.main.find_text_result_line
         ~start:(iter#set_line_offset 0)
         ~stop:((iter#set_line_offset 0)#forward_to_line_end);
       preview#draw_current_line_background ~force:true iter;
-      preview#scroll_lazy (preview#buffer#get_iter_at_mark `INSERT);
+      preview#scroll_aligned (preview#buffer#get_iter_at_mark `INSERT);
 
       (** get_selected_result *)
     method private get_selected_result () =
@@ -671,9 +655,9 @@ class widget
 
     (** set_insensitive *)
     method private set_insensitive () =
-      preview#buffer#remove_tag_by_name "find_text_result_line"
+      preview#buffer#remove_tag Text_tag.main.find_text_result_line
         ~start:preview#buffer#start_iter ~stop:preview#buffer#end_iter;
-      preview#buffer#apply_tag_by_name "find_text_insensitive"
+      preview#buffer#apply_tag Text_tag.main.find_text_insensitive
         ~start:preview#buffer#start_iter ~stop:preview#buffer#end_iter;
 
       (** activate *)
@@ -682,7 +666,7 @@ class widget
       try
         let lines_involved = res.lines in
         let filename = res.filename in
-        ignore (editor#open_file ~active:true ~scroll_offset:0 ~offset:0 ?remote:None filename);
+        ignore (editor#open_file ~active:true ~offset:0 ?remote:None filename);
         let page =
           match editor#get_page (`FILENAME filename)
           with None -> raise Not_found | Some page -> page
@@ -693,9 +677,10 @@ class widget
               | {marks = ((mark_start, mark_stop) :: _); _} ->
                   begin
                     try
+                      page#outline#refresh();
                       let where = page#buffer#get_iter_at_mark (`NAME mark_start) in
                       page#buffer#select_range where (page#buffer#get_iter_at_mark (`NAME mark_stop));
-                      page#view#scroll_lazy where;
+                      page#view#scroll_aligned where;
                       if grab_focus then (page#view#misc#grab_focus()) else (preview#misc#grab_focus())
                     with GText.No_such_mark _ -> begin
                         List.iter (fun x -> x.marks <- []) res.lines;
@@ -708,13 +693,12 @@ class widget
 
     (** display *)
     method private display () =
+      Gaux.may (preview#get_window `TEXT) ~f:(fun w -> Gdk.Window.set_cursor w (Gdk.Cursor.create `ARROW));
       (* Sort *)
       List.iter begin fun result ->
         result.lines <- List.sort (fun {linenum = l1} {linenum = l2} -> compare l1 l2) result.lines
       end results;
       results <- List.sort (fun {filename=f1} {filename=f2} -> compare f1 f2) results;
-      (*  *)
-      Gaux.may (preview#get_window `TEXT) ~f:(fun w -> Gdk.Window.set_cursor w (Gdk.Cursor.create `ARROW));
       (*    (* Line result at iter *)
             let result_line iter =
             let res = self#get_selected_result () in
@@ -734,10 +718,7 @@ class widget
       let get_comments filename =
         if List.exists ((^^^) filename) [".ml"; ".mli"; ".mll"; ".mly"] then
           let text = get_text filename in
-          let comments = match Comments.scan_utf8 text with Comments.Utf8 x -> x | _ -> assert false in
-          let comments = List.map (fun (a, b, _, odoc) ->
-              (Convert.offset_from_pos text ~pos:a, Convert.offset_from_pos text ~pos:b, odoc)) comments
-          in
+          let comments = Comment.scan_offsets text in
           let strings = Lex.strings text in
           comments, strings
         else [], []
@@ -778,24 +759,26 @@ class widget
                         let is_line_not_colorized = ref true in
                         begin
                           try
-                            List.iter begin fun (bc, ec, odoc) ->
-                              let comment = if odoc then "ocamldoc" else "comment" in
+                            let open Text_tag in
+                            comments
+                            |> List.iter begin fun (bc, ec, odoc) ->
+                              let tag = if odoc then Text_tag.Name.ocamldoc else Text_tag.Name.comment in
                               if bc <= bol && eol <= ec then begin
-                                tbuf#apply_tag_by_name comment ~start ~stop;
+                                tbuf#apply_tag_by_name tag ~start ~stop;
                                 raise Exit
                               end else if bol <= bc && bc <= eol && eol <= ec then begin (* |----|=====| *)
                                 let len = bc - bol in
                                 let i = start#forward_chars len in
                                 Lexical.tag (tbuf :> GText.buffer) ~start ~stop:i;
-                                tbuf#apply_tag_by_name comment ~start:i ~stop:stop#forward_line;
+                                tbuf#apply_tag_by_name tag ~start:i ~stop:stop#forward_line;
                                 raise Exit
                               end else if bc < bol && bol < ec && ec < eol then begin (* |=====|----| *)
                                 let i = start#forward_chars (ec - bol) in
-                                tbuf#apply_tag_by_name comment ~start ~stop:i;
+                                tbuf#apply_tag_by_name tag ~start ~stop:i;
                                 Lexical.tag (tbuf :> GText.buffer) ~start:i ~stop:i#forward_to_line_end;
                                 raise Exit;
                               end
-                            end comments;
+                            end
                           with Exit -> is_line_not_colorized := false;
                         end;
                         if !is_line_not_colorized then begin
@@ -824,13 +807,13 @@ class widget
                             (Lexical.tag (tbuf :> GText.buffer) ~start ~stop:start#forward_to_line_end);
                         end;
                       end;
-                      tbuf#apply_tag_by_name "find_text_result_linenum"
+                      tbuf#apply_tag Text_tag.main.find_text_result_linenum
                         ~start:(tbuf#get_iter (`LINECHAR (!i, 0)))
                         ~stop:(tbuf#get_iter (`LINECHAR (!i, maxlinenum_length + 2)));
                       List.iter begin fun (start, stop) ->
                         let start = start + maxlinenum_length + 2 - scarto in
                         let stop = stop + maxlinenum_length + 2 - scarto in
-                        tbuf#apply_tag_by_name "find_text_result_hit"
+                        tbuf#apply_tag Text_tag.main.find_text_result_hit
                           ~start:(tbuf#get_iter (`LINECHAR (!i, start)))
                           ~stop:(tbuf#get_iter (`LINECHAR (!i, stop)));
                       end hits;
@@ -848,8 +831,6 @@ class widget
         end);
       ignore (preview#event#connect#focus_in ~callback:begin fun ev ->
           if tbuf#char_count > 0 then begin
-            let bgcolor = ColorOps.name_of_gdk (Preferences.editor_tag_bg_color "highlight_current_line") in
-            Gmisclib.Util.set_tag_paragraph_background preview#highlight_current_line_tag bgcolor;
             let iter = tbuf#get_iter `INSERT in
             self#select_line iter;
             self#activate ~grab_focus:false iter;

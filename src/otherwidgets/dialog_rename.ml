@@ -33,7 +33,7 @@ let colorize page filename =
     let start = page#buffer#start_iter in
     let stop = page#buffer#end_iter in
     List.iter (function Some t -> page#buffer#remove_tag t ~start ~stop | _ -> ()) page#buffer#tag_table_lexical;
-    page#error_indication#remove_tag();
+    page#error_manager#remove_tag();
   end
 
 (** sync_page *)
@@ -63,7 +63,7 @@ let ask_overwrite ~run ~overwrite ~filename window =
 (** window *)
 let window ~editor ~page () =
   let window = GWindow.file_chooser_dialog
-      ~action:`SAVE ~icon:(!Otherwidgets_config.app_icon())
+      ~action:`SAVE 
       ~title:(sprintf "Rename \xC2\xAB%s\xC2\xBB" (Filename.basename page#get_filename))
       ~position:`CENTER ~modal:true ~show:false ()
   in

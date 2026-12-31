@@ -34,11 +34,11 @@ let distclean () =
   run (rm ^ " merlin_t.* merlin_j.*");
   run (rm ^ " find_text_t.* find_text_j.*");
   run (rm ^ " project_t.* project_j.*");
-  run (rm ^ " icons"//"icons.*");
   remove_file "err_lexer.ml";
   remove_file "err_parser.ml";
   remove_file "err_parser.mli";
   remove_file "oebuild_script.ml";
+  remove_file "gtkThread2.ml"; (* transitional: artifact of the pre-2.x build *)
   remove_file "ocamleditor.opt.exe.manifest";
   remove_file "resource.res";
   remove_file "build_id.ml";

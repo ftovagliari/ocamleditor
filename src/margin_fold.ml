@@ -4,24 +4,20 @@ open GUtil
 module ColorOps = Color
 open Preferences
 open Printf
+open Cairo_drawable
 
 let is_debug = false
 let suppress_invisible = is_debug && false
-let enable_animation = true
+let enable_transition = ref true
 
 module Log = Common.Log.Make(struct let prefix = "FOLD" end)
 let _ =
   Log.set_print_timestamp true;
   Log.set_verbosity (if is_debug then `DEBUG else `ERROR)
 
-module Icons = struct
-  let expander_open = "\u{f107}"
-  let expander_closed = "\u{f105}"
-end
-
 exception Invalid_linechar of int * int * int * int
 
-let counter = ref 0
+let counter = ref 1
 
 let mk_polygon n r =
   let pi = 3.14189 in
@@ -34,6 +30,7 @@ let mk_polygon n r =
   end
 
 let dot = mk_polygon 4 2.3 |> Array.to_list
+let font_desc = ref (Pango.Font.from_string "OCamlEditor 10")
 
 (** Module for working with text regions defined by [GText.iter] pairs.
 
@@ -47,14 +44,14 @@ module Region = struct
   let to_string ((a, b) : t) = sprintf "(%d, %d)" a#offset b#offset
 
   (** [region |< container] checks if [region] is completely contained within [container]. *)
-  let (|<) ((a, b) : t) ((start, stop) : t) = a#in_range ~start ~stop && b#in_range ~start ~stop
+  let (|<) ((a, b) : t) ((start, stop) : t) = start#compare a <= 0 && b#compare stop <= 0
 
   (** [container <|| region] checks if [region] starts before
       [container] but overlaps with it (i.e., extends into [container]). *)
-  let (<||) ((a, b) : t) ((start, stop) : t) = a#offset < start#offset && b#in_range ~start ~stop
+  let (<||) ((a, b) : t) ((start, stop) : t) = a#compare start < 0 && start#compare b <= 0 && b#compare stop <= 0
 
   (** [container ||> region] checks if [region] starts within [container] but extends beyond it. *)
-  let (||>) ((start, stop) : t) ((a, b) : t) = a#in_range ~start ~stop && stop#offset < b#offset
+  let (||>) ((start, stop) : t) ((a, b) : t) = start#compare a <= 0 && a#compare stop < 0 && stop#compare b < 0
 
   let (!=) ((a, b) : t) ((c, d) : t) = not (a#equal c && b#equal d)
 
@@ -63,11 +60,12 @@ module Region = struct
   let (--) (minuend : t) (subtrahend : t) =
     let mstart, mstop = minuend in
     let sstart, sstop = subtrahend in
-    if subtrahend |< minuend then [ mstart, sstart; sstop, mstop ]
-    else if minuend |< subtrahend then []
-    else if subtrahend <|| minuend then [ sstop, mstop ]
-    else if minuend ||> subtrahend then [ mstart, sstart ]
-    else [ minuend ]
+    (if subtrahend |< minuend then [ mstart, sstart; sstop, mstop ]
+     else if minuend |< subtrahend then []
+     else if subtrahend <|| minuend then [ sstop, mstop ]
+     else if minuend ||> subtrahend then [ mstart, sstart ]
+     else [ minuend ])
+    |> List.filter (fun (s, e) -> s#compare e < 0)
 
   (** [filter_maximal_regions regions] filters a list of regions to keep only the
       maximal ones - those that are not contained within any other region in the list.
@@ -101,18 +99,21 @@ end
 type toggle_type = Expand | Collapse
 
 class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing () =
-  let ebox = GBin.event_box ?packing () in
-  let markup = if is_debug then sprintf "<span size='x-small'>%d</span>%s" !counter Icons.expander_open else Icons.expander_open in
-  let label = Gtk_util.label_icon markup ~packing:ebox#add in
+  let ebox = GBin.event_box ~show:false ?packing () in
+  let markup = if is_debug then sprintf "<span size='x-small'>%d</span>%s" !counter Icon_set.expander_open
+    else Icon_set.expander_open in
+  let label = Gtk_util.label_icon ~font_size:"medium" markup ~packing:ebox#add in
   let buffer = view#buffer in
   let id = !counter in
+  let mark_folding_point_name = sprintf "fold-%d" id in
+  let mark_foot_name = sprintf "fold-foot-%d" id in
   let mark_folding_point =
-    let m = buffer#create_mark ~name:(sprintf "fold-%d" id) buffer#start_iter in (* mark placed in the initializer *)
+    let m = buffer#create_mark ~name:mark_folding_point_name buffer#start_iter in (* mark placed in the initializer *)
     GtkText.Mark.set_visible m is_debug;
     `MARK m
   in
   let mark_foot =
-    let m = buffer#create_mark ~name:(sprintf "fold-foot-%d" id) buffer#start_iter in (* mark placed in the initializer *)
+    let m = buffer#create_mark ~name:mark_foot_name buffer#start_iter in (* mark placed in the initializer *)
     GtkText.Mark.set_visible m is_debug;
     `MARK m
   in
@@ -128,8 +129,7 @@ class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing 
 
     val begin_expand = new begin_expand()
     val toggled = new toggled()
-    val refresh_needed = new refresh_needed()
-    val mutable contains_mark_occurrence = false
+    val mutable contains_mark_occurrence : (int * int * string) option = None
 
     initializer
       incr counter;
@@ -138,8 +138,8 @@ class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing 
       ebox#event#connect#button_press ~callback:begin fun ev ->
         Log.println `DEBUG "BUTTON_PRESS %d %b" self#id is_expanded;
         Gmisclib.Idle.add ~prio:300 (fun () ->
-            if is_expanded then self#collapse() else self#expand());
-        false
+            if is_expanded then self#collapse() else self#expand_node());
+        true
       end |> ignore;
       (* Preview of the fold region when the mouse is over the expander. *)
       ebox#event#connect#enter_notify ~callback:begin fun ev ->
@@ -160,9 +160,12 @@ class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing 
         buffer#delete_mark mark_foot
       end |> ignore
 
+    method mark_folding_point_name = mark_folding_point_name
+    method mark_foot_name = mark_foot_name
+
     method hash = hash
 
-    method calculate_hash =
+    method calculate_hash () =
       Hashtbl.hash (buffer#get_text ~start:self#head ~stop:self#body ())
 
     method set_is_definition x = is_definition <- x
@@ -190,21 +193,14 @@ class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing 
         end else where
       in
       buffer#move_mark mark_foot ~where;
-      let new_hash = self#calculate_hash in
-      if hash <> 0 && new_hash <> hash then begin
-        Gmisclib.Idle.add begin fun () ->
-          self#invalidate();
-          Log.println `DEBUG ">>>> refresh_needed ";
-          refresh_needed#call()
-        end
-      end else hash <- new_hash
+      hash <- self#calculate_hash ()
 
     (** Check if this expander is still valid (text hasn't changed invalidating it). *)
     method is_valid = is_valid
 
     method invalidate () =
       self#misc#hide();
-      self#expand ~prio:100 ();
+      self#expand_node ~transition:false ();
       is_valid <- false;
       self#destroy();
 
@@ -212,10 +208,14 @@ class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing 
     method id = id
 
     (** The iter where the {i folding point} starts. It is between head and body. *)
-    method folding_point = buffer#get_iter mark_folding_point
+    method folding_point =
+      match mark_folding_point with
+      | `MARK m when not (GtkText.Mark.get_deleted m) ->
+          buffer#get_iter mark_folding_point
+      | _ -> failwith "folding_point deleted"
 
     (** The start of the region to highlight when the mouse pointer is over the expander. *)
-    method private head = self#body#set_line_offset 0
+    method private head = self#folding_point#set_line_offset 0
 
     (** The start of the region to be made invisible when the expander is collapsed. *)
     method body = self#folding_point#forward_to_line_end
@@ -226,111 +226,127 @@ class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing 
     method is_expanded = is_expanded
     method is_collapsed = not is_expanded
 
+    method contains iter = self#head#compare iter <= 0 && iter#compare self#foot < 0
+
     (** Checks if the given iterator is within the body of this expander. *)
     method body_contains iter = self#body#compare iter <= 0 && iter#compare self#foot < 0
 
     (** An expander is visible if its start position does not have a tag with
         the invisible property, that is, if it is not contained in the body of
         another collapsed expander. *)
-    method is_visible =
-      (*self#misc#get_flag `VISIBLE &&*)
-      (self#body#set_line_offset 0)#tags |> List.for_all (fun t -> t#get_oid <> tag_invisible#get_oid)
+    method is_visible = not self#is_hidden
+    method is_hidden = (self#body#set_line_offset 0)#has_tag tag_invisible
 
-    method expand ?prio () =
+    method expand_node ?transition () =
       if self#is_collapsed then begin
         Log.println `DEBUG "EXPAND %d" self#id;
         let nested = ref [] in
         begin_expand#call nested;
         let segments =
           !nested
-          |> List.filter_map (fun e -> if e#is_collapsed then Some (e#body, e#foot) else None)
+          |> List.filter_map (fun e -> if e#is_collapsed then Some (e#body#forward_line, e#foot) else None)
           |> Region.filter_maximal_regions
           |> List.map (fun seg ->
               Log.println `DEBUG "    nested_collapsed: %s" (Region.to_string seg);
               seg)
-          |> Region.difference (self#body, self#foot)
+          |> Region.difference (self#body#forward_line, self#foot)
         in
         label#set_label
-          (if is_debug then sprintf "<span size='x-small'>%d</span>%s" id Icons.expander_open
-           else sprintf "<big>%s</big>" Icons.expander_open);
-        self#show_region ~segments ?prio ();
+          (if is_debug then sprintf "<span size='x-small'>%d</span>%s" id Icon_set.expander_open
+           else Icon_set.expander_open);
         is_expanded <- true;
-        GtkBase.Widget.queue_draw view#as_widget; (* Updates ellipsis *)
-        toggled#call Expand;
+        self#show_region ?transition ~segments ~cont:(fun () -> toggled#call Expand) ();
       end
 
-    method collapse ?prio () =
+    method collapse () =
       if self#is_expanded then begin
         Log.println `DEBUG "COLLAPSE %d" self#id;
         let iter = buffer#get_iter `INSERT in
         if iter#compare self#body > 0 && iter#compare self#foot <= 0 then
-          buffer#place_cursor ~where:self#body;
+          buffer#place_cursor ~where:self#folding_point;
         buffer#remove_tag tag_highlight ~start:self#head ~stop:self#foot;
-        self#hide_region ?prio ();
         label#set_label
-          (if is_debug then sprintf "<span size='x-small'>%d</span>%s" id Icons.expander_closed
-           else sprintf "<big>%s</big>" Icons.expander_closed);
+          (if is_debug then sprintf "<span size='x-small'>%d</span>%s" id Icon_set.expander_closed
+           else Icon_set.expander_closed);
         is_expanded <- false;
-        GtkBase.Widget.queue_draw view#as_widget;
-        toggled#call Collapse
+        self#hide_region ~cont:(fun () -> toggled#call Collapse) ();
       end
 
-    method private animate ?(prio=200) ~top ~bottom f =
-      let steps = ref [] in
-      let lines = bottom#line - top#line in
-      let inc = max 1 (lines / 5) in
-      let make_steps start stop f =
-        let iter = ref start in
-        while !iter#line < stop#line do
-          let start = !iter#copy in
-          let inc = min inc (stop#line - !iter#line) in
-          let stop = !iter#forward_lines inc in
-          steps := (f start stop) :: !steps;
-          iter := stop;
-        done;
+    method private transition_lines f start stop k =
+      let start_line = start#line in
+      let current_line = ref stop#line in
+      let step () =
+        if not is_valid then false
+        else if !current_line <= start_line then begin
+          k();
+          false
+        end else begin
+          let rem = !current_line - start_line in
+          let chunk = max 1 (rem * 2 / 3) in
+          let stop_l = !current_line in
+          current_line := !current_line - chunk;
+          let start_l = !current_line in
+          let start =
+            let next = buffer#get_iter (`LINE start_l) in
+            if next#is_start then buffer#start_iter else next
+          in
+          let stop = buffer#get_iter (`LINE stop_l) in
+          f ~start ~stop;
+          true
+        end
       in
-      make_steps top bottom (fun start stop () -> f ~start ~stop);
-      steps := (fun () -> f ~start:top ~stop:bottom) :: !steps;
-      Gmisclib_util.idleize_cascade ~prio !steps ();
+      Gmisclib.Timeout.add __FUNCTION__ ~ms:25 ~callback:step |> ignore;
 
-    method hide_region ?prio () =
-      if enable_animation then
-        self#animate ?prio ~top:self#body ~bottom:self#foot (buffer#apply_tag tag_invisible)
-      else
-        buffer#apply_tag tag_invisible ~start:self#body ~stop:self#foot;
-      buffer#apply_tag tag_highlight ~start:self#head ~stop:self#head#forward_to_line_end;
+    method private hide_region ?(cont=ignore) () =
+      let hide = buffer#apply_tag tag_invisible in
+      if !enable_transition then
+        self#transition_lines hide self#body#forward_line self#foot cont
+      else begin
+        (*hide ~start:self#body ~stop:self#foot;*)
+        hide ~start:self#body#forward_line ~stop:self#foot;
+        cont()
+      end;
+      if Preferences.preferences#get.Settings_j.editor_code_folding_style = `ELLIPSIS then
+        buffer#apply_tag tag_highlight ~start:self#head ~stop:self#head#forward_to_line_end;
 
-    method show_region ?(segments=[self#body, self#foot]) ?prio () =
-      Log.println `DEBUG "    show_region %d prio=%d -- %s"
-        self#id (Option.value prio ~default:0) (Region.to_string (self#body, self#foot));
+    method private show_region ?(segments=[self#body#forward_line, self#foot]) ?(transition=true) ?(cont=ignore) () =
+      Log.println `DEBUG "    show_region %d -- %s" self#id (Region.to_string (self#body, self#foot));
       let segments = segments |> List.sort (fun (a, _) (b, _) -> compare a#offset b#offset) in
-      let show_segments_no_animate () =
-        segments
-        |> List.iter (fun (start, stop) -> buffer#remove_tag tag_invisible ~start ~stop)
-      in
-      begin
-        match prio with
-        (* Fixes a crash when disabling code folding, where expanders are expanded and destroyed. *)
-        | Some 100 -> show_segments_no_animate()
-        | _ when not enable_animation -> show_segments_no_animate()
+      let show = buffer#remove_tag tag_invisible in
+      if !enable_transition && transition then begin
+        match segments with
+        | [] -> cont()
         | _ ->
+            let remaining = ref (List.length segments) in
+            let done_one () =
+              decr remaining;
+              if !remaining = 0 then cont()
+            in
             segments
-            |> List.iter (fun (top, bottom) ->
-                self#animate ?prio ~top ~bottom (buffer#remove_tag tag_invisible));
+            |> List.iter begin fun (start, stop) ->
+              self#transition_lines show start stop done_one
+            end
+      end else begin
+        segments |> List.iter (fun (start, stop) -> show ~start ~stop);
+        cont()
       end;
       buffer#remove_tag tag_highlight ~start:self#head ~stop:self#head#forward_to_line_end;
 
-    method show top left height =
-      let yl, _ = view#get_line_yrange self#head in
-      let y = yl - top + view#pixels_above_lines in
-      if y >= 0 && y <= height then begin
-        let is_hidden = not self#is_visible(* List.exists (fun t -> t#get_oid = tag_invisible#get_oid) self#head#tags*) in
-        if is_hidden then self#misc#hide()
-        else begin
-          view#move_child ~child:self#coerce ~x:left ~y;
-          self#misc#show()
-        end
-      end else self#misc#hide()
+    method update_highlight () =
+      if self#is_collapsed && Preferences.preferences#get.Settings_j.editor_code_folding_style = `ELLIPSIS then
+        buffer#apply_tag tag_highlight ~start:self#head ~stop:self#head#forward_to_line_end
+      else
+        buffer#remove_tag tag_highlight ~start:self#head ~stop:self#head#forward_to_line_end
+
+    method show (top : int) (left : int) (height : int) =
+      let y_line, line_h = view#get_line_yrange self#head in
+      let y = max 0 (y_line + view#pixels_above_lines) in
+      if y + line_h < top || y > top + height || self#is_hidden then begin
+        self#misc#hide()
+      end else begin
+        view#move_child ~child:self#coerce ~x:left ~y;
+        self#misc#show();
+      end
 
     (** Sets whether this expander contains a marked occurrence.
         Used for highlighting expanders that contain search results. *)
@@ -339,119 +355,144 @@ class expander ~(view : Ocaml_text.view) ~tag_highlight ~tag_invisible ?packing 
     (** Returns true if the folded region contains a marked occurrence. *)
     method contains_mark_occurrence = contains_mark_occurrence
 
-    method connect = new signals ~begin_expand ~toggled ~refresh_needed
+    method connect = new signals ~begin_expand ~toggled
   end
 
 and toggled () = object inherit [toggle_type] signal () end
 and begin_expand () = object inherit [expander list ref] signal () end
-and refresh_needed () = object inherit [unit] signal () end
-and signals ~begin_expand ~toggled ~refresh_needed =
+and signals ~begin_expand ~toggled =
   object
-    inherit ml_signals [begin_expand#disconnect; toggled#disconnect; refresh_needed#disconnect]
+    inherit ml_signals [begin_expand#disconnect; toggled#disconnect]
     method begin_expand = begin_expand#connect ~after
     method toggled = toggled#connect ~after
-    method refresh_needed = refresh_needed#connect ~after
   end
 
 (** A class representing the folding margin for an editor view. This margin manages all the
     expander widgets and synchronizes them with the code structure using Merlin. *)
-class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) =
-  let size = if is_debug then 30 else 13 in
+class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) (error_manager : Error_indication.manager) =
+  let size = if is_debug then 30 else 18 in
   let spacing = 5 in
   let buffer = view#obuffer in
-  let add_tag name properties =
-    match GtkText.TagTable.lookup buffer#tag_table name with
-    | Some tag -> new GText.tag tag
-    | _ -> buffer#create_tag ~name properties
+  let color_expander_of_style style =
+    Preferences.editor_tag_color_name
+      (match style with `LINE -> "lident" | `ELLIPSIS -> "comment")
   in
-  let color_expander = Oe_config.code_folding_expander_color in
+  let color_expander =
+    ref (color_expander_of_style Preferences.preferences#get.Settings_j.editor_code_folding_style) in
   let color_occurrences = `NAME ?? (Preferences.preferences#get.Settings_j.editor_mark_occurrences_bg_color) in
-  let tag_highlight = add_tag Oe_config.code_folding_tag_highlight_name
-      [ `PARAGRAPH_BACKGROUND (?? Oe_config.code_folding_highlight_color) ] in
-  let tag_invisible = add_tag Oe_config.code_folding_tag_invisible_name
-      (if suppress_invisible then [ `STRIKETHROUGH true ] else [ `INVISIBLE true ])
-  in
-  (** Traverses an outline structure in depth-first order, applying function [f] to each node.
-      [f] receives the parent node (if any) and the current node as arguments. *)
-  let rec iter_depth_first f parent (ol : Merlin_j.outline list) =
-    match ol with
-    | [] -> ()
-    | hd :: tl ->
-        f parent hd;
-        iter_depth_first f (Some hd) hd.ol_children;
-        iter_depth_first f parent tl
-  in
+  let tag_highlight = Text_tag.main.fold_highlight in
+  let tag_invisible = Text_tag.main.fold_invisible in
   let char_width =
     let desc =
       (* TODO Update on preferences change *)
       Preferences.preferences#get.Settings_t.editor_base_font
-      |> GPango.font_description
+      |> GPango.font_description_from_string
     in
     GPango.to_pixels (view#misc#pango_context#get_metrics ~desc ())#approx_digit_width
   in
   let (!!) pos = sprintf "(%d, %d)" pos.line (pos.col + 1) in
   object (self)
-    inherit margin()
+    inherit [unit] Margin.widget ()
 
     (** The margin is refresh pending when it is requested to be drawn but cannot be
         drawn because the buffer has changed and folding points currently
         cached have become invalid. The drawing of the margin is therefore
         postponed until the folding points are back in sync. *)
-    val mutable is_refresh_pending = false
+    val is_refresh_pending = new GUtil.variable false
 
     val mutable expanders : expander list = []
     val begin_expander_toggled = new begin_expander_toggled()
     val expander_toggled = new expander_toggled()
+    val changed = new changed ()
     val mutable signals = []
+    val mutable last_left = 0
+    val mutable reposition_pending = false
 
+    method scope = Local
     method kind = FOLDING
+    method color = "#303030"
     method index = 30
     method size = size
 
     method is_refresh_pending = is_refresh_pending
 
-    method draw ~view ~top ~left ~height ~start ~stop =
-      if outline#is_valid then begin
-        try
-          (*Log.println `DEBUG "%s: is_refresh_pending = %b, expanders = %d"
-            __FUNCTION__ is_refresh_pending (List.length expanders);*)
-          (* Separate the case in which markers and expanders need to be
-             reconstructed from the case in which only the positions within the visible
-             area need to be updated (for example in the case of scrolling). *)
-          if is_refresh_pending || expanders = [] then begin
-            let methods = ref [] in
-            expanders <-
-              List.filter_map begin fun ex ->
-                ex#misc#hide();
-                if ex#is_valid then Some ex else None
-              end expanders;
-            outline#get
-            |> iter_depth_first begin fun parent ol ->
-              (*Log.println `DEBUG "%s %s %s - %s" ol.ol_kind ol.ol_name !!(ol.ol_start) !!(ol.ol_stop);*)
-              ol.ol_parent <- parent;
-              if ol.ol_kind = "Method" then methods := ol :: !methods
-              else self#draw_expander ol top left height;
-            end None;
-            !methods |> List.iter (fun ol -> self#draw_expander ol top left height);
-            is_refresh_pending <- false;
-            expanders |> List.iter begin fun ex ->
-              let new_hash = ex#calculate_hash in
-              (*Log.println `DEBUG "EXPANDER %d: reg=%s hash=%d %d"
-                ex#id (Region.to_string (ex#body, ex#foot))
-                ex#hash new_hash;*)
-              if ex#hash <> new_hash then begin
-                ex#invalidate();
-                is_refresh_pending <- true;
+    method private schedule_reposition () =
+      if not reposition_pending then begin
+        reposition_pending <- true;
+        Gmisclib.Idle.add begin fun () ->
+          reposition_pending <- false;
+          let vrect = view#visible_rect in
+          let top = Gdk.Rectangle.y vrect in
+          let height = Gdk.Rectangle.height vrect in
+          expanders |> List.iter (fun ex ->
+              if ex#is_valid then
+                if ex#is_hidden then ex#misc#hide() else ex#show top last_left height);
+        end
+      end
+
+    method build ~start ~stop =
+      if self#is_visible then
+        Prf.register Prf.draw_margin_fold begin fun () ->
+          if outline#is_valid (*&& not error_manager#has_errors#get*) then
+            try
+              if is_refresh_pending#get then begin
+                Log.println `DEBUG "BUILD: is_refresh_pending = %b, expanders = %d, outline = %d"
+                  is_refresh_pending#get (List.length expanders) (List.length outline#get);
+                let methods = ref [] in
+                let cleanup () =
+                  expanders <-
+                    expanders |> List.filter_map (fun ex -> if ex#is_valid then Some ex else None)
+                in
+                cleanup();
+                if outline#get = [] then begin
+                  List.iter (fun e -> e#invalidate()) expanders;
+                  cleanup();
+                  is_refresh_pending#set false;
+                end else begin
+                  let seen = ref [] in
+                  outline#get |> Outline.iter_depth_first begin fun parent node ->
+                    try
+                      if node.ol_kind = "Method" || node.ol_kind = "Initializer" then methods := node :: !methods
+                      else self#upsert_expander seen node;
+                    with (Invalid_linechar _) as ex ->
+                      Log.println `ERROR "%s" (Printexc.to_string ex);
+                      raise ex
+                  end None;
+                  !methods |> List.iter (self#upsert_expander seen);
+                  is_refresh_pending#set false;
+                  expanders |> List.iter begin fun ex ->
+                    let is_orphan = not (List.mem ex#id !seen) in
+                    let new_hash = ex#calculate_hash () in
+                    (*Log.println `DEBUG "EXPANDER %d: valid=%b reg=%s hash=%d %d %s"
+                      ex#id ex#is_valid (Region.to_string (ex#body, ex#foot))
+                      ex#hash new_hash (Region.to_string (ex#folding_point, ex#foot));*)
+                    if is_orphan || ex#hash <> new_hash || ex#folding_point#offset = ex#foot#offset then begin
+                      Log.println `DEBUG "IVALIDATING EXPANDER %d: %s" ex#id
+                        (if ex#hash <> new_hash then "hashes differ" else "empty");
+                      ex#invalidate();
+                      if not is_orphan then begin
+                        is_refresh_pending#set true;
+                        Gmisclib.Idle.add (fun () ->
+                            self#build ~start:buffer#start_iter ~stop:buffer#end_iter;
+                            GtkBase.Widget.queue_draw view#as_widget);
+                      end
+                    end;
+                  end;
+                  cleanup();
+                end
               end
-            end;
-          end else
-            expanders |> List.iter (fun ex -> ex#show top left height);
-        with Invalid_linechar (ln, el, cn, cl) ->
-          Log.println `ERROR "===>> Invalid_linechar (%d/%d, %d/%d) <<===" ln el cn cl;
-          is_refresh_pending <- true
-      end else begin
-        Log.println `DEBUG "outline is invalid (buffer is changed after last update)";
-        is_refresh_pending <- true
+            with Invalid_linechar (ln, el, cn, cl) ->
+              Log.println `WARN "===>> Invalid_linechar (%d/%d, %d/%d) <<===" ln el cn cl ;
+              is_refresh_pending#set true
+          else
+            Log.println `TRACE "Outline is not valid. Skipping draw folds.";
+          self#schedule_reposition();
+        end ()
+
+    method draw_margin ~view ~drawable ~top ~left ~height ~start ~stop =
+      if left <> last_left then begin
+        last_left <- left;
+        Gmisclib.Idle.add (fun () -> self#build ~start:buffer#start_iter ~stop:buffer#end_iter);
       end
 
     method private get_iter_at_pos (pos : Merlin_j.pos) =
@@ -459,37 +500,43 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) =
       if ln < 0 || ln > buffer#end_iter#line then
         raise (Invalid_linechar (pos.line, buffer#end_iter#line, pos.col, -99));
       let iter_line = buffer#get_iter (`LINE ln) in
-      if pos.col >= iter_line#chars_in_line then
-        raise (Invalid_linechar (pos.line, -99, pos.col, iter_line#chars_in_line));
-      buffer#get_iter (`LINECHAR (ln, pos.col))
+      let bytes = iter_line#bytes_in_line in
+      if pos.col < 0 || pos.col > bytes then
+        raise (Invalid_linechar (pos.line, iter_line#line + 1, pos.col, bytes));
+      if pos.col = bytes then iter_line#forward_to_line_end
+      else iter_line#set_line_index pos.col
 
-    method private draw_expander ol top left height =
-      let start = self#get_iter_at_pos ol.ol_start in
-      let stop = self#get_iter_at_pos ol.ol_stop in
-      if stop#line > start#line then begin
-        let expander =
-          match expanders |> List.find_opt (fun exp -> exp#folding_point#equal start) with
-          | None ->
-              let expander = new expander ~tag_highlight ~tag_invisible ~view () in
-              expander#place_marks ~folding_point:start ~foot:stop;
-              expanders <- expander :: expanders;
-              expander#show_region();
-              expander#connect#after#begin_expand ~callback:(fun nested ->
-                  begin_expander_toggled#call (expander, nested)) |> ignore;
-              expander#connect#after#toggled ~callback:(fun _ -> expander_toggled#call expander) |> ignore;
-              expander#connect#refresh_needed ~callback:(fun () -> is_refresh_pending <- true) |> ignore;
-              expander
-          | Some expander ->
-              expander
-        in
-        expander#set_is_definition
-          (ol.ol_kind = "Value" && (Oe_config.code_folding_deep_collapse || ol.ol_parent <> None)
-           || ol.ol_kind = "Method");
-        (* Hide expanders inside invisible regions *)
-        if expander#is_visible
-        then expander#show top left height
-        else expander#misc#hide();
-      end
+    method private upsert_expander seen node =
+      if node.ol_kind <> "ClassLets" then
+        try
+          let start = self#get_iter_at_pos node.ol_start in
+          let stop = self#get_iter_at_pos node.ol_stop in
+          if stop#line > start#line then begin
+            let set_is_def exp =
+              exp#set_is_definition
+                (node.ol_kind = "Value" && (Oe_config.code_folding_deep_collapse || node.ol_parent <> None)
+                 || node.ol_kind = "Method" || node.ol_kind = "Initializer")
+            in
+            match expanders |> List.find_opt (fun exp -> exp#folding_point#line = start#line) with
+            | None ->
+                let expander = new expander ~tag_highlight ~tag_invisible ~view () in
+                expander#place_marks ~folding_point:start ~foot:stop;
+                set_is_def expander;
+                expanders <- expander :: expanders;
+                expander#connect#after#begin_expand ~callback:(fun nested ->
+                    begin_expander_toggled#call (expander, nested)) |> ignore;
+                expander#connect#after#toggled ~callback:(fun _ -> expander_toggled#call expander) |> ignore;
+                seen := expander#id :: !seen;
+            | Some expander ->
+                if expander#folding_point#equal start || stop#compare expander#foot > 0 then begin
+                  expander#place_marks ~folding_point:start ~foot:stop;
+                  set_is_def expander;
+                end;
+                seen := expander#id :: !seen;
+          end
+        with
+        | (Invalid_linechar _) as ex -> raise ex
+        | ex -> Printf.eprintf "%s\n%s\n%d \n%!" node.ol_kind (Printexc.to_string ex) (node.ol_start.line);
 
     method find_nested_expanders (expander : expander) =
       let all_nested =
@@ -498,18 +545,13 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) =
         |> List.filter (fun exp -> exp#id <> expander#id)
       in
       all_nested
-    (*|> List.filter (fun exp ->
-        not (all_nested
-             |> List.filter (fun x -> x#id <> exp#id)
-             |> List.exists (fun x -> x#body_contains exp#body)))*)
 
     method draw_ellipsis _ =
       match view#get_window `TEXT with
       | Some window ->
-          let line_width = 1 in
-          let drawable = new GDraw.drawable window in
-          drawable#set_line_attributes ~width:line_width ~style:`SOLID ();
-          drawable#set_foreground color_expander;
+          let drawable = Gdk.Cairo.create window in
+          set_line_attributes drawable ~width:1 ~style:`SOLID ();
+          set_foreground drawable !color_expander;
           let vrect = view#visible_rect in
           let y0 = Gdk.Rectangle.y vrect in
           expanders
@@ -517,31 +559,97 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) =
             if expander#is_collapsed && expander#is_visible then
               let start = expander#body in
               let y, height = view#get_line_yrange start in
-              let x_chars = start#line_index in
-              let x = (x_chars + 1) * char_width in
-              let y = y - y0 + 1 in
-              let height = height - 4 in (* do not overlap current line border *)
+              let r = view#get_iter_location start in
+              let x = Gdk.Rectangle.x r + char_width in
+              let x, _ = view#buffer_to_window_coords ~tag:`TEXT ~x ~y in
+              let y = y - y0 + 1 + view#pixels_above_lines in
+              let height = height - 4 - view#pixels_above_lines in (* do not overlap current line border *)
               let width = height * 8 / 5 in
-              if expander#contains_mark_occurrence then begin
-                drawable#set_foreground color_occurrences;
-                drawable#rectangle ~x ~y ~filled:true ~width ~height ();
-                drawable#set_foreground color_expander;
+              begin
+                match expander#contains_mark_occurrence with
+                | Some (word_count, ref_count, _) when word_count > 0 || ref_count > 0 ->
+                    set_foreground drawable color_occurrences;
+                    rectangle drawable ~x ~y ~filled:true ~width ~height ();
+                    set_foreground drawable !color_expander;
+                | _ -> ()
               end;
-              drawable#rectangle ~x ~y ~filled:false ~width ~height ();
+              rectangle drawable ~x ~y ~filled:false ~width ~height ();
               let h3 = height / 3 in
               let x = x + width / 2 in
               let y = y + h3 + h3 in
-              dot |> List.map (fun (xd, yd) -> x + xd - h3, y + yd) |> drawable#polygon ~filled:true;
-              dot |> List.map (fun (xd, yd) -> x + xd,      y + yd) |> drawable#polygon ~filled:true;
-              dot |> List.map (fun (xd, yd) -> x + xd + h3, y + yd) |> drawable#polygon ~filled:true;
-          end
-      | _ -> ()
+              dot |> List.map (fun (xd, yd) -> x + xd - h3, y + yd) |> polygon drawable ~filled:true;
+              dot |> List.map (fun (xd, yd) -> x + xd,      y + yd) |> polygon drawable ~filled:true;
+              dot |> List.map (fun (xd, yd) -> x + xd + h3, y + yd) |> polygon drawable ~filled:true;
+          end;
+          false
+      | _ -> false
+
+    method draw_fold_line _ =
+      match view#get_window `TEXT with
+      | Some window ->
+          let drawable = Gdk.Cairo.create window in
+          set_line_attributes drawable ~width:1 ~style:`ON_OFF_DASH ();
+          set_foreground drawable !color_expander;
+          let vrect = view#visible_rect in
+          let y0 = Gdk.Rectangle.y vrect in
+          let width = Gdk.Rectangle.width vrect in
+          let p = 3 in
+          let p2 = 2 * p in
+          let format_fold_counts matched_str ref_count word_count =
+            match ref_count, word_count with
+            | 0, 0 -> ""
+            | r, 0 -> Printf.sprintf "%d  ref" r
+            | 0, w -> Printf.sprintf "%s  %d" matched_str w
+            | r, w when r = w -> Printf.sprintf "%d  ref" r
+            | r, w -> Printf.sprintf "%s  %d  ·  %d  ref" matched_str w r
+          in
+          expanders
+          |> List.iter begin fun expander ->
+            if expander#is_collapsed && expander#is_visible then
+              let start = expander#body in
+              let y, height = view#get_line_yrange start in
+              let y = y + height - y0 + 1 + view#pixels_above_lines in
+              line drawable 0 y width y;
+              match expander#contains_mark_occurrence with
+              | Some (word_count, ref_count, matched_str) when word_count > 0 || ref_count > 0 ->
+                  set_line_attributes drawable ~width:1 ~style:`SOLID ();
+                  set_foreground_a drawable color_occurrences 0.65;
+                  let layout = Cairo_pango.create_layout drawable in
+                  Pango.Layout.set_font_description layout !font_desc;
+                  Pango.Layout.set_text layout (format_fold_counts matched_str ref_count word_count);
+                  let w, h = Pango.Layout.get_pixel_size layout in
+                  let w = w + p2 in
+                  let h = h + p2 in
+                  let x = width - w - 30 in
+                  let y = y - h - p in
+                  rectangle drawable ~x ~y ~filled:true ~width:w ~height:h ();
+                  if ref_count > 0 then begin
+                    set_foreground drawable (?? Oe_config.ref_border_color);
+                    rectangle drawable ~x ~y ~filled:false ~width:w ~height:h ();
+                  end;
+                  Cairo.move_to drawable (float (x + p)) (float (y + p));
+                  set_foreground drawable !color_expander;
+                  Cairo_pango.show_layout drawable layout;
+                  set_line_attributes drawable ~width:1 ~style:`ON_OFF_DASH ();
+              | _ -> ()
+          end;
+          false
+      | _ -> false
 
     method iter_expanders func = List.iter func expanders
 
+    method find_expander iter =
+      expanders |> List.find_opt (fun exp -> exp#contains iter)
+
     method private connect_signals () =
+      self#disconnect_signals ();
+      let callback =
+        match Preferences.preferences#get.Settings_j.editor_code_folding_style with
+        | `LINE -> self#draw_fold_line
+        | `ELLIPSIS -> self#draw_ellipsis
+      in
       signals <- [
-        `VIEW (view#event#connect#expose ~callback:(fun ev -> self#draw_ellipsis ev; false));
+        `VIEW (view#misc#connect#after#draw ~callback);
         `BUFFER (buffer#connect#mark_set ~callback:begin fun _ mark ->
             match GtkText.Mark.get_name mark with
             | Some "insert" ->
@@ -550,7 +658,7 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) =
                   if exp#is_collapsed then begin
                     let iter = buffer#get_iter `INSERT in
                     if iter#line > exp#body#line && exp#body_contains iter
-                    then exp#expand ?prio:None ()
+                    then exp#expand_node ?transition:(Some true) ()
                   end
                 end
             | _ -> ()
@@ -566,101 +674,142 @@ class margin_fold (outline : Oe.outline) (view : Ocaml_text.view) =
     method enable () =
       self#set_is_visible true;
       self#connect_signals();
+      is_refresh_pending#set true
 
     method disable () =
       self#set_is_visible false;
-      expanders |> List.iter (fun exp -> exp#expand ?prio:(Some 100) ());
+      expanders |> List.iter (fun exp -> exp#expand_node ?transition:(Some false) ());
       expanders |> List.iter (fun exp -> exp#invalidate());
       expanders <- [];
-      is_refresh_pending <- false;
+      is_refresh_pending#set false;
       self#disconnect_signals();
 
     method private configure is_enabled =
       if is_enabled then self#enable() else self#disable()
 
-    method connect = new margin_signals ~begin_expander_toggled ~expander_toggled
+    method connect = new margin_signals ~begin_expander_toggled ~expander_toggled ~changed
 
     initializer
       self#set_is_visible Preferences.preferences#get.Settings_j.editor_code_folding_enabled;
-      Preferences.preferences#connect#changed ~callback:begin fun pref ->
-        self#configure pref.Settings_j.editor_code_folding_enabled
-      end |> ignore;
-      outline#connect#changed ~callback:begin fun _ ->
-        is_refresh_pending <- true;
-        Log.println `DEBUG "CHANGED %b" is_refresh_pending;
-        Gmisclib.Idle.add ~prio:100 begin fun () ->
-          view#draw_gutter(); (* triggers draw *)
+      let set_pref pref =
+        color_expander := color_expander_of_style pref.Settings_j.editor_code_folding_style;
+        self#configure pref.Settings_j.editor_code_folding_enabled;
+        if pref.Settings_j.editor_code_folding_enabled then begin
+          expanders |> List.iter (fun exp -> exp#update_highlight ());
+          GtkBase.Widget.queue_draw view#as_widget;
         end;
+        let font = Pango.Font.from_string pref.Settings_j.editor_completion_font in
+        Pango.Font.set_size font (max Pango.scale (Pango.Font.get_size font - 2 * Pango.scale));
+        font_desc := font
+      in
+      set_pref Preferences.preferences#get;
+      let sig_pref = Preferences.preferences#connect#changed ~callback:set_pref in
+      view#misc#connect#destroy ~callback:(fun () -> Preferences.preferences#connect#disconnect sig_pref) |> ignore;
+      self#connect#expander_toggled ~callback:(fun _ -> is_refresh_pending#set true) |> ignore;
+      outline#connect#changes ~callback:begin fun _ ->
+        if self#is_visible then begin
+          is_refresh_pending#set true;
+          self#build ~start:buffer#start_iter ~stop:buffer#end_iter;
+          GtkBase.Widget.queue_draw view#as_widget;
+          Log.println `TRACE "CHANGES";
+        end
       end |> ignore;
+      if is_debug then
+        is_refresh_pending#connect#changed ~callback:begin fun value ->
+          Log.println `DEBUG "is_refresh_pending <- %b" value;
+        end |> ignore;
       self#configure self#is_visible;
   end
 
 and begin_expander_toggled () = object inherit [expander * expander list ref] signal () end
 and expander_toggled () = object inherit [expander] signal () end
-and margin_signals ~begin_expander_toggled ~expander_toggled =
+and changed () = object inherit [unit] signal () end
+and margin_signals ~begin_expander_toggled ~expander_toggled ~changed =
   object
-    inherit ml_signals [begin_expander_toggled#disconnect; expander_toggled#disconnect]
+    inherit ml_signals [begin_expander_toggled#disconnect; expander_toggled#disconnect; changed#disconnect]
     method begin_expander_toggled = begin_expander_toggled#connect ~after
     method expander_toggled = expander_toggled#connect ~after
+    method changed = changed#connect ~after
   end
 
 let pages : (int * margin_fold) list ref = ref []
 
 let init_page (page : Editor_page.page) =
   try
-    page#view#margin#list |> List.find_opt (fun m -> m#kind = FOLDING)
+    page#margin_manager#get FOLDING
     |> begin function
     | None ->
-        page#outline |> Option.iter begin fun outline ->
-          let margin = new margin_fold outline page#ocaml_view in
-          page#view#margin#add (margin :> Margin.margin);
-          margin#connect#begin_expander_toggled ~callback:(fun (expander, nested) ->
-              nested := margin#find_nested_expanders expander) |> ignore;
-          margin#connect#expander_toggled ~callback:begin fun expander ->
-            Log.println `DEBUG "EXPANDER_TOGGLED %d" expander#id;
-            Gmisclib.Idle.add ~prio:300 page#view#draw_gutter
-          end |> ignore;
-          page#misc#connect#destroy ~callback:begin fun () ->
-            pages := List.filter begin fun (oid, margin) ->
-                page#view#margin#remove (margin :> Margin.margin);
-                oid <> page#misc#get_oid
-              end !pages
-          end |> ignore;
-          pages := (page#misc#get_oid, margin) :: !pages;
-          (* Highlight expanders that contain marked occurrences *)
-          page#view#mark_occurrences_manager#connect#mark_set ~callback:begin fun () ->
-            margin#iter_expanders begin fun exp ->
-              exp#set_contains_mark_occurrence false;
-              if not exp#is_expanded then begin
-                if page#view#mark_occurrences_manager#words
-                  |> List.exists (fun (m1, _) ->
-                      exp#body_contains (page#buffer#get_iter_at_mark m1))
-                then exp#set_contains_mark_occurrence true;
-              end
-            end
-          end |> ignore;
-          (* Remove highlights from all expanders when there are no marked occurrences *)
-          page#view#mark_occurrences_manager#connect#mark_set ~callback:begin fun () ->
-            match page#view#mark_occurrences_manager#words with
-            | [] -> GtkBase.Widget.queue_draw page#view#as_widget
-            | _ -> ()
-          end |> ignore;
-          (* Disable while page is loading. *)
-          page#connect#load ~callback:begin
-            let old_is_visible = ref margin#is_visible in
-            function
-            | `Begin ->
-                old_is_visible := margin#is_visible;
-                margin#disable()
-            | `End when !old_is_visible ->
-                Gmisclib.Idle.add ~prio:300 begin fun () ->
-                  margin#enable();
-                  page#view#draw_gutter();
-                  GtkBase.Widget.queue_draw page#view#as_widget;
+        let outline = page#outline in
+        let margin = new margin_fold outline page#ocaml_view page#error_manager in
+        page#margin_manager#add (margin :> Margin.margin);
+        (*margin#connect#changed ~callback:(fun () ->
+            GtkBase.Widget.queue_draw page#view#as_widget
+          ) |> ignore;*)
+        margin#connect#begin_expander_toggled ~callback:(fun (expander, nested) ->
+            nested := margin#find_nested_expanders expander) |> ignore;
+        margin#connect#after#expander_toggled ~callback:begin fun exp ->
+          page#margin_manager#build ();
+          Gmisclib.Idle.add (fun () -> GtkBase.Widget.queue_draw page#view#as_widget)
+        end |> ignore;
+        page#misc#connect#destroy ~callback:begin fun () ->
+          pages := List.filter begin fun (oid, margin) ->
+              page#margin_manager#remove (margin :> Margin.margin);
+              oid <> page#misc#get_oid
+            end !pages
+        end |> ignore;
+        pages := (page#misc#get_oid, margin) :: !pages;
+        (* Highlight expanders that contain marked occurrences *)
+        page#mark_occurrences_manager#connect#mark_set ~callback:begin fun () ->
+          margin#iter_expanders begin fun exp ->
+            exp#set_contains_mark_occurrence None;
+            if not exp#is_expanded then
+              exp#set_contains_mark_occurrence
+                begin
+                  let wc, word =
+                    let marks =
+                      page#mark_occurrences_manager#words
+                      |> List.filter (fun (m1, _) -> exp#body_contains (page#buffer#get_iter_at_mark m1))
+                    in
+                    match marks with
+                    | [] -> 0, ""
+                    | (m1, m2) :: _ ->
+                        List.length marks,
+                        page#buffer#get_text
+                          ~start:(page#buffer#get_iter_at_mark m1)
+                          ~stop:(page#buffer#get_iter_at_mark m2) ()
+                  in
+                  let rc =
+                    let marks =
+                      page#mark_occurrences_manager#refs
+                      |> List.filter (fun (m1, _) -> exp#body_contains (page#buffer#get_iter_at_mark m1))
+                    in
+                    match marks with
+                    | [] -> 0
+                    | _ :: _ -> List.length marks
+                  in
+                  Some (wc, rc, word)
                 end
-            | _ -> ()
-          end |> ignore;
-        end;
+          end
+        end |> ignore;
+        (* Remove highlights from all expanders when there are no marked occurrences *)
+        (*page#view#mark_occurrences_manager#connect#mark_set ~callback:begin fun () ->
+          match page#view#mark_occurrences_manager#words with
+          | [] -> GtkBase.Widget.queue_draw page#view#as_widget
+          | _ -> ()
+          end |> ignore;*)
+        (* Disable while page is loading. *)
+        page#connect#load ~callback:begin
+          let old_is_visible = ref margin#is_visible in
+          function
+          | `Begin ->
+              old_is_visible := margin#is_visible;
+              margin#disable()
+          | `End when !old_is_visible ->
+              margin#enable();
+              page#margin_manager#build ~call:__FUNCTION__ ();
+              GtkBase.Widget.queue_draw page#view#as_widget;
+          | _ -> ()
+        end |> ignore;
     | _ -> ()
     end
   with ex ->
@@ -668,21 +817,38 @@ let init_page (page : Editor_page.page) =
 
 let iter_page_expanders (page : Editor_page.page) callback =
   match !pages |> List.assoc_opt page#misc#get_oid with
-  | Some margin -> margin#iter_expanders callback
+  | Some margin ->
+      let old = !enable_transition in
+      enable_transition := false;
+      margin#iter_expanders callback;
+      Gmisclib.Idle.add ~prio:200 begin fun () ->
+        margin#is_refresh_pending#set true;
+        page#margin_manager#build(); GtkBase.Widget.queue_draw page#view#as_widget;
+        enable_transition := old
+      end
   | _ -> ()
 
 let collapse_to_definitions (page : Editor_page.page) =
-  iter_page_expanders page (fun exp -> if exp#is_definition then exp#collapse ~prio:100 ())
+  iter_page_expanders page (fun exp -> if exp#is_definition then exp#collapse ());
+  Gmisclib.Idle.add ~prio:300 (fun () -> page#view#scroll_aligned (page#view#buffer#get_iter `INSERT))
 
 let expand_all (page : Editor_page.page) =
-  iter_page_expanders page (fun exp -> exp#expand())
+  iter_page_expanders page (fun exp -> exp#expand_node());
+  Gmisclib.Idle.add ~prio:300 (fun () -> page#view#scroll_aligned (page#view#buffer#get_iter `INSERT))
+
+let toggle_current_fold (page : Editor_page.page) =
+  match !pages |> List.assoc_opt page#misc#get_oid with
+  | Some margin ->
+      margin#find_expander (page#buffer#get_iter `INSERT)
+      |> Option.iter (fun exp ->
+          if exp#is_expanded then exp#collapse() else exp#expand_node ?transition:(Some true) ())
+  | _ -> ()
 
 let init_editor editor =
-  editor#connect#add_page ~callback:init_page |> ignore;
-  (*  editor#connect#remove_page ~callback:begin fun page ->
-      pages := List.filter begin fun (oid, margin) ->
-          page#view#margin#remove (margin :> Margin.margin);
-          oid <> page#misc#get_oid
-        end !pages
-      end |> ignore*)
-
+  editor#connect#add_page ~callback:init_page |> ignore
+(*  editor#connect#remove_page ~callback:begin fun page ->
+    pages := List.filter begin fun (oid, margin) ->
+        page#view#margin#remove (margin :> Margin.margin);
+        oid <> page#misc#get_oid
+      end !pages
+    end |> ignore*)

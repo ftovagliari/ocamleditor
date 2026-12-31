@@ -289,18 +289,18 @@ module Shell = struct (*
 let redirect_stderr = " 2>/dev/null"
 
 (** get_command_output *)
-let get_command_output command =
-  let ch = Unix.open_process_in command in
+let get_command_output ?(env=Unix.environment()) command =
+  let (ch, _, _) as channels = Unix.open_process_full command env in
   set_binary_mode_in ch false;
   let output = ref [] in
   try
     while true do output := (input_line ch) :: !output done;
     assert false
   with End_of_file -> begin
-      ignore (Unix.close_process_in ch);
+      ignore (Unix.close_process_full channels);
       List.rev !output
     end | e -> begin
-      ignore (Unix.close_process_in ch);
+      ignore (Unix.close_process_full channels);
       raise e
     end
 
@@ -367,6 +367,51 @@ parse "1 \"2 \\\" 2\"";;
 
 *)
 end
+module Opam = struct open Printf
+
+(** Name of the currently active opam switch, or [""] if it cannot be determined. *)
+let switch_show () =
+  match Shell.get_command_output "opam switch show" with
+  | [] -> ""
+  | hd :: _ -> hd
+
+(** Names of all the opam switches installed on the system. *)
+let switch_list () = Shell.get_command_output "opam switch list --short"
+
+(** Parses a ["major.minor.build"] version string into an integer triple.
+    Raises [Failure] if the string does not have exactly three numeric components. *)
+let parse_version version =
+  match String.split_all ~sep:"." version with
+  | [ major; minor; build ] -> int_of_string major, int_of_string minor, int_of_string build
+  | _ -> failwith __FUNCTION__
+
+(** Version of the [ocaml] package of the given opam switch, or of the current
+    one if [switch] is omitted. Raises [Failure] if opam returns no output. *)
+let show_ocaml_version ?switch () =
+  let switch_arg = switch |> Option.map (sprintf "--switch=%s") |> Option.value ~default:"" in
+  ksprintf Shell.get_command_output "opam show ocaml %s --field=version --color=never" switch_arg
+  |> function [] -> failwith __FUNCTION__ | x :: _ -> x
+
+(** Environment of the given opam switch as a list of ["NAME=value"] entries,
+    obtained from [opam env] with the shell quoting removed. *)
+let env ~switch =
+  ksprintf Shell.get_command_output "opam env --switch=%s --set-switch --shell=sh" switch
+  |> List.map begin fun line ->
+    String.split_all ~sep:";" ~drop:(fun x -> String.trim x = "") line
+    |> List.map begin fun nv ->
+      match String.split_first ~sep:"=" nv with
+      | Some (name, value) -> sprintf "%s=%s" name (String.sub value 1 (String.length value - 2))
+      | _ -> ""
+    end
+  end
+  |> List.concat
+  |> List.filter (fun s -> s <> "")
+
+let var ?switch name =
+  let switch_arg = switch |> Option.map (sprintf "--switch=%s") |> Option.value ~default:"" in
+  ksprintf Shell.get_command_output "opam var %s %s" switch_arg name
+  |> function [] -> failwith __FUNCTION__ | x :: _ -> x
+end
 module Ocaml_config = struct (*
 
   OCamlEditor
@@ -406,7 +451,7 @@ let get name = List.assoc name cache
 
 let is_mingw = try get "system" = "mingw" with Not_found -> false
 
-let putenv_ocamllib () = Sys.command "unset OCAMLLIB" |> ignore
+let unset_ocamllib () = Sys.command "unset OCAMLLIB" |> ignore
 
 let find_best_compiler compilers =
   try
@@ -441,17 +486,16 @@ let expand_includes =
       ("-I " ^ (String.concat " -I " (split compact))) else ""
 
 (** OCaml Tools *)
-
 let ocamlc ()   = match find_tool `BEST_OCAMLC (get_home ()) with Some x -> x | _ -> failwith "Cannot find 'ocamlc'"
 let ocamlopt () = find_tool `BEST_OCAMLOPT (get_home ())
 let ocamldep () = match find_tool `BEST_OCAMLDEP (get_home ()) with Some x -> x | _ -> failwith "Cannot find 'ocamldep'"
 let ocamldoc () = match find_tool `BEST_OCAMLDOC (get_home ()) with Some x -> x | _ -> failwith "Cannot find 'ocamldoc'"
 let ocaml ()    = match find_tool `OCAML (get_home ()) with Some x -> x | _ -> failwith "Cannot find 'ocaml'"
-let ocamllib () = match Shell.get_command_output ((ocamlc()) ^ " -where") with x :: _ -> x | _ -> ""
+let ocamllib () = match Shell.get_command_output ((ocamlc ()) ^ " -where") with x :: _ -> x | _ -> ""
 
 (** OCaml Version *)
-
-let ocaml_version ?(compiler=ocamlc()) () =
+let ocaml_version () =
+  let compiler = ocamlc () in
   String.concat "\n" (Shell.get_command_output (compiler ^ " -v " ^ redirect_stderr))
 
 (** can_compile_native *)
@@ -519,8 +563,10 @@ module App_config = struct (*
 
 *)
 
-
 open Printf
+
+let () =
+  let open [@warning "-33"] Ocaml_config in ()
 
 (** Alias for [Filename.concat] *)
 let (//) = Filename.concat
@@ -577,26 +623,21 @@ let user_home =
      with Not_found -> failwith "Please set your HOME environment variable.")
 
 let ocamleditor_user_home =
-  let dirname =
-    match Ocaml_config.is_mingw with
-    | true when application_debug -> ".ocamleditor.mingw"
-    | true -> ".ocamleditor.test.mingw"
-    | false when application_debug -> ".ocamleditor.test"
-    | false -> ".ocamleditor"
-  in
+  let dirname = if application_debug then ".ocamleditor.debug" else ".ocamleditor" in
   user_home // dirname
 
 let ensure_ocamleditor_user_home () =
   if not (Sys.file_exists ocamleditor_user_home) then (Unix.mkdir ocamleditor_user_home 509)
 
-let launcher_filename = ocamleditor_user_home // "launcher.list"
-
 let get_application_dir name =
   let exe_dir = !! Sys.executable_name in
-  let prefix = if exe_dir = Sys.getcwd() then exe_dir else !! exe_dir in
-  let path = prefix // name in
+  let path = exe_dir // name in
   if Sys.file_exists path && Sys.is_directory path then path
-  else prefix // "share" // "ocamleditor" // name
+  else
+    let prefix = if exe_dir = Sys.getcwd() then exe_dir else !! exe_dir in
+    let path = prefix // name in
+    if Sys.file_exists path && Sys.is_directory path then path
+    else prefix // "share" // "ocamleditor" // name
 
 let application_icons = get_application_dir "icons"
 
@@ -661,7 +702,7 @@ let create_process ?wd ?env program args =
         Sys.chdir x
   end;
   let args = Array.of_list (List.filter (fun x -> String.trim x <> "") (Array.to_list args)) in
-  (*Printf.printf "SPAWN:\n  %s\n  %s %s\n%!" (Sys.getcwd()) program (String.concat ";" (Array.to_list args));*)
+  (*Printf.printf "SPAWN:\n  %s\n  %s %s\n%!" (Sys.getcwd()) program (String.concat " " (Array.to_list args));*)
   let args = Array.append [| program |] args in
   try
     let pid =
@@ -856,6 +897,12 @@ type t = {
   mutable et_dir                   : string; (* Working directory: relative to the project source directory (actually: Sys.getcwd()) *)
   mutable et_cmd                   : string;
   mutable et_args                  : (bool * string) list;
+  (* Files produced by this task, relative to the project source directory.
+     A task that declares outputs can be expressed as a build rule; one that
+     does not can only be run on demand. *)
+  mutable et_outputs               : (bool * string) list;
+  (* Files this task reads, relative to the project source directory. *)
+  mutable et_deps                  : (bool * string) list;
   mutable et_phase                 : phase option;
   mutable et_always_run_in_project : bool;
   mutable et_always_run_in_script  : bool;
@@ -888,7 +935,8 @@ let phase_of_string = function
   | "After_compile" -> After_compile
   | _ -> failwith "phase_of_string"
 
-let create ~name ~env ?(env_replace=false) ~dir ~cmd ~args ?phase ?(run_in_project=false) ?(run_in_script=true)
+let create ~name ~env ?(env_replace=false) ~dir ~cmd ~args ?(outputs=[]) ?(deps=[])
+    ?phase ?(run_in_project=false) ?(run_in_script=true)
     ?(readonly=false) ?(visible=true) () = {
   et_name                  = name;
   et_env                   = env;
@@ -896,12 +944,17 @@ let create ~name ~env ?(env_replace=false) ~dir ~cmd ~args ?phase ?(run_in_proje
   et_dir                   = dir;
   et_cmd                   = cmd;
   et_args                  = args;
+  et_outputs               = outputs;
+  et_deps                  = deps;
   et_phase                 = phase;
   et_always_run_in_project = run_in_project;
   et_always_run_in_script  = run_in_script;
   et_readonly              = readonly;
   et_visible               = visible;
 }
+
+(** The values of an (enabled, value) list whose flag is set. *)
+let enabled entries = List.filter_map (fun (e, v) -> if e then Some v else None) entries
 
 module LogBuilder = Log.Make(struct
     let channel = stderr
@@ -913,24 +966,59 @@ module Log = LogBuilder.Make(struct
     let prefix = "Task"
   end)
 
-(** handle *)
-let handle f task =
-  let tenv = Array.of_list task.et_env in
-  let env =
-    if task.et_env_replace then Array.concat [(*Unix.environment();*) tenv]
-    else (Array.concat [tenv (* takes precedence *);
-                        (Array.map (fun e -> true, e) (Unix.environment()))])
+module StringSet = Set.Make (String)
+
+let name_of_entry entry =
+  match String.split_first ~sep:"=" entry with
+  | Some (name, _value) -> name
+  | None -> entry
+
+let keep_first_by_name entries =
+  let step (seen, kept) entry =
+    let name = name_of_entry entry in
+    if StringSet.mem name seen then (seen, kept)
+    else (StringSet.add name seen, entry :: kept)
   in
-  let env = List.filter (fun (e, _) -> e) (Array.to_list env) in
-  let env = Array.of_list (List.map (fun (_, v) -> v) env) in
+  List.fold_left step (StringSet.empty, []) entries |> snd |> List.rev
+
+let merge_env overrides =
+  let overrides = Array.to_list overrides in
+  let env = Array.to_list (Unix.environment ()) in
+  let latest_first = List.rev overrides in
+  let apply_override entry =
+    let name = name_of_entry entry in
+    latest_first
+    |> List.find_opt (fun o -> name_of_entry o = name)
+    |> Option.value ~default:entry
+  in
+  env @ overrides
+  |> List.map apply_override
+  |> keep_first_by_name
+  |> Array.of_list
+
+let handle f task =
+  let tenv = task.et_env |> List.filter_map (fun (e, v) -> if e then Some v else None) |> Array.of_list  in
+  let env =
+    if task.et_env_replace then Array.concat [tenv]
+    else merge_env tenv
+  in
   let prog = task.et_cmd in
   let dir = if task.et_dir <> "" then task.et_dir else (Sys.getcwd ()) in
-  let args = 
+  let args =
     task.et_args
     |> List.filter (fun (e, _) -> e)
     |> List.map (fun (_, x) -> x)
   in
-  args |> String.concat ";" |> Log.println `DEBUG "%s %s\n%!" prog;
+  begin
+    match !Log.verbosity with
+    | `DEBUG ->
+        args |> String.concat ";" |> Log.println !Log.verbosity "%s %s\n%!" prog;
+        env
+        |> Array.to_list
+        |> List.filter (fun e -> name_of_entry e = "PATH")
+        |> List.iter (fun e -> Log.println !Log.verbosity "%s\n%!" e);
+    | _ -> ()
+  end;
   f ~env ~dir ~prog ~args;;
 end
 module Build_script_command = struct (*
@@ -1131,7 +1219,23 @@ let remove_file ?(verbose=false) filename =
     if Sys.file_exists filename then (Sys.remove filename; if verbose then print_endline filename)
   with Sys_error ex -> eprintf "%s\n%!" ex
 
-(** command *)
+(*let command ?(echo=true) ?env cmd =
+  (*if echo then (printf "%s\n%!" cmd);*)
+  let env = match env with
+    | Some e -> e
+    | None -> Unix.environment ()
+  in
+  let pid = Unix.create_process_env "/bin/sh" [| "sh"; "-c"; cmd |] env Unix.stdin Unix.stdout Unix.stderr in
+  let exit_code = match snd (Unix.waitpid [] pid) with
+    | Unix.WEXITED code -> code
+    | Unix.WSIGNALED s -> -s
+    | Unix.WSTOPPED s -> -s
+  in
+  Printf.printf "%s --> %d\n%!" cmd exit_code;
+  Stdlib.flush stderr;
+  Stdlib.flush stdout;
+  exit_code*)
+
 let command ?(echo=true) cmd =
   if echo then (printf "%s\n%!" cmd);
   let exit_code = Sys.command cmd in
@@ -2308,7 +2412,8 @@ let parallel_compile ~compilation ?times ?pp ~compiler ~cflags ~includes ~toplev
 
 (** Build *)
 let build ~compilation ~package ~includes ~libs ~other_mods ~outkind ~compile_only
-    ~thread ~vmthread ~annot ~bin_annot ~pp ?inline ~cflags ~lflags ~outname ~deps ~dontlinkdep ~dontaddopt     ~toplevel_modules ?(jobs=0) ?(serial=false) ?(prof=false) ?(verbose=2) () =
+    ~thread ~vmthread ~annot ~bin_annot ~pp ?inline ~cflags ~lflags ~outname ~deps ~dontlinkdep ~dontaddopt
+    ~toplevel_modules ?(jobs=0) ?(serial=false) ?(prof=false) ?(verbose=2) () =
 
   let crono = if verbose >= 3 then crono else fun ?label f x -> f x in
   let crono4 = if verbose >= 4 then crono else fun ?label f x -> f x in
@@ -2344,7 +2449,7 @@ let build ~compilation ~package ~includes ~libs ~other_mods ~outkind ~compile_on
     printf "%!";
   end;
   (* includes *)
-  let includes = ref includes in
+  let  includes = ref includes in
   includes := Ocaml_config.expand_includes !includes;
   (* libs *)
   let libs = split_args libs in
@@ -2355,7 +2460,11 @@ let build ~compilation ~package ~includes ~libs ~other_mods ~outkind ~compile_on
   if thread then (cflags := !cflags ^ " -thread"; lflags := !lflags ^ " -thread");
   if vmthread then (cflags := !cflags ^ " -vmthread"; lflags := !lflags ^ " -vmthread");
   if annot then (cflags := !cflags ^ " -annot");
-  if bin_annot then (cflags := !cflags ^ " -bin-annot -bin-annot-occurrences");
+  if bin_annot then begin
+    cflags := !cflags ^ " -bin-annot";
+    let major, minor, _ = Opam.show_ocaml_version () |> Opam.parse_version in
+    if major >= 5 && minor >= 2 then cflags := !cflags ^ " -bin-annot-occurrences"
+  end;
   if pp <> "" then (cflags := !cflags ^ " -pp " ^ pp);
   let pp = if pp <> "" then Some pp else None in
   (* inline *)
@@ -3026,30 +3135,22 @@ open Arg
 open Task
 open Printf
 
-let arg_0_prefix = ref None
-let arg_1_prefix = ref None
 
 let cmd_line_args = [
-  `Uninstall, [
-    "-prefix", String (fun x -> arg_1_prefix := Some x),
-      (" Uninstallation prefix [default: see \"ocaml tools/uninstall.ml -help\"]");
-  ];
-  `Install, [
-    "-prefix", String (fun x -> arg_0_prefix := Some x),
-      (" Installation prefix [default: see \"ocaml tools/install.ml -help\"]");
-  ];
 ]
 
 let external_tasks = [
   
   0, (fun command -> {
-    et_name                  = "mkicons";
+    et_name                  = "err_lexer.ml";
     et_env                   = [];
     et_env_replace           = false;
-    et_dir                   = "..";
-    et_cmd                   = "ocaml";
-    et_args                  = [true,"tools/mkicons.ml"];
-    et_phase                 = Some Before_compile;
+    et_dir                   = ".";
+    et_cmd                   = "ocamllex";
+    et_args                  = [true,"err_lexer.mll"];
+    et_outputs               = [true,"err_lexer.ml"];
+    et_deps                  = [true,"err_lexer.mll"];
+    et_phase                 = Some Compile;
     et_always_run_in_project = true;
     et_always_run_in_script  = true;
     et_readonly              = false;
@@ -3057,12 +3158,14 @@ let external_tasks = [
   });
   
   1, (fun command -> {
-    et_name                  = "prepare-build";
+    et_name                  = "err_parser.ml";
     et_env                   = [];
     et_env_replace           = false;
-    et_dir                   = "..";
-    et_cmd                   = "ocaml";
-    et_args                  = [true,"tools/prepare_build.ml"];
+    et_dir                   = ".";
+    et_cmd                   = "ocamlyacc";
+    et_args                  = [true,"err_parser.mly"];
+    et_outputs               = [true,"err_parser.ml"; true,"err_parser.mli"];
+    et_deps                  = [true,"err_parser.mly"];
     et_phase                 = Some Compile;
     et_always_run_in_project = true;
     et_always_run_in_script  = true;
@@ -3071,100 +3174,254 @@ let external_tasks = [
   });
   
   2, (fun command -> {
+    et_name                  = "settings_t.ml";
+    et_env                   = [];
+    et_env_replace           = false;
+    et_dir                   = ".";
+    et_cmd                   = "atdgen";
+    et_args                  = [true,"-t"; true,"settings.atd"];
+    et_outputs               = [true,"settings_t.ml"; true,"settings_t.mli"];
+    et_deps                  = [true,"settings.atd"];
+    et_phase                 = Some Compile;
+    et_always_run_in_project = true;
+    et_always_run_in_script  = true;
+    et_readonly              = false;
+    et_visible               = true;
+  });
+  
+  3, (fun command -> {
+    et_name                  = "settings_j.ml";
+    et_env                   = [];
+    et_env_replace           = false;
+    et_dir                   = ".";
+    et_cmd                   = "atdgen";
+    et_args                  = [true,"-j"; true,"settings.atd"];
+    et_outputs               = [true,"settings_j.ml"; true,"settings_j.mli"];
+    et_deps                  = [true,"settings.atd"];
+    et_phase                 = Some Compile;
+    et_always_run_in_project = true;
+    et_always_run_in_script  = true;
+    et_readonly              = false;
+    et_visible               = true;
+  });
+  
+  4, (fun command -> {
+    et_name                  = "merlin_t.ml";
+    et_env                   = [];
+    et_env_replace           = false;
+    et_dir                   = ".";
+    et_cmd                   = "atdgen";
+    et_args                  = [true,"-t"; true,"merlin.atd"];
+    et_outputs               = [true,"merlin_t.ml"; true,"merlin_t.mli"];
+    et_deps                  = [true,"merlin.atd"];
+    et_phase                 = Some Compile;
+    et_always_run_in_project = true;
+    et_always_run_in_script  = true;
+    et_readonly              = false;
+    et_visible               = true;
+  });
+  
+  5, (fun command -> {
+    et_name                  = "merlin_j.ml";
+    et_env                   = [];
+    et_env_replace           = false;
+    et_dir                   = ".";
+    et_cmd                   = "atdgen";
+    et_args                  = [true,"-j"; true,"merlin.atd"];
+    et_outputs               = [true,"merlin_j.ml"; true,"merlin_j.mli"];
+    et_deps                  = [true,"merlin.atd"];
+    et_phase                 = Some Compile;
+    et_always_run_in_project = true;
+    et_always_run_in_script  = true;
+    et_readonly              = false;
+    et_visible               = true;
+  });
+  
+  6, (fun command -> {
+    et_name                  = "find_text_t.ml";
+    et_env                   = [];
+    et_env_replace           = false;
+    et_dir                   = ".";
+    et_cmd                   = "atdgen";
+    et_args                  = [true,"-t"; true,"find_text.atd"];
+    et_outputs               = [true,"find_text_t.ml"; true,"find_text_t.mli"];
+    et_deps                  = [true,"find_text.atd"];
+    et_phase                 = Some Compile;
+    et_always_run_in_project = true;
+    et_always_run_in_script  = true;
+    et_readonly              = false;
+    et_visible               = true;
+  });
+  
+  7, (fun command -> {
+    et_name                  = "find_text_j.ml";
+    et_env                   = [];
+    et_env_replace           = false;
+    et_dir                   = ".";
+    et_cmd                   = "atdgen";
+    et_args                  = [true,"-j"; true,"find_text.atd"];
+    et_outputs               = [true,"find_text_j.ml"; true,"find_text_j.mli"];
+    et_deps                  = [true,"find_text.atd"];
+    et_phase                 = Some Compile;
+    et_always_run_in_project = true;
+    et_always_run_in_script  = true;
+    et_readonly              = false;
+    et_visible               = true;
+  });
+  
+  8, (fun command -> {
+    et_name                  = "project_t.ml";
+    et_env                   = [];
+    et_env_replace           = false;
+    et_dir                   = ".";
+    et_cmd                   = "atdgen";
+    et_args                  = [true,"-t"; true,"project.atd"];
+    et_outputs               = [true,"project_t.ml"; true,"project_t.mli"];
+    et_deps                  = [true,"project.atd"];
+    et_phase                 = Some Compile;
+    et_always_run_in_project = true;
+    et_always_run_in_script  = true;
+    et_readonly              = false;
+    et_visible               = true;
+  });
+  
+  9, (fun command -> {
+    et_name                  = "project_j.ml";
+    et_env                   = [];
+    et_env_replace           = false;
+    et_dir                   = ".";
+    et_cmd                   = "atdgen";
+    et_args                  = [true,"-j"; true,"project.atd"];
+    et_outputs               = [true,"project_j.ml"; true,"project_j.mli"];
+    et_deps                  = [true,"project.atd"];
+    et_phase                 = Some Compile;
+    et_always_run_in_project = true;
+    et_always_run_in_script  = true;
+    et_readonly              = false;
+    et_visible               = true;
+  });
+  
+  10, (fun command -> {
+    et_name                  = "oebuild_script.ml";
+    et_env                   = [];
+    et_env_replace           = false;
+    et_dir                   = ".";
+    et_cmd                   = "ocaml";
+    et_args                  = [true,"-I"; true,"+unix"; true,"-I"; true,"+str"; true,"str.cma"; true,"unix.cma"; true,"generate_oebuild_script.ml"];
+    et_outputs               = [true,"oebuild_script.ml"];
+    et_deps                  = [true,"generate_oebuild_script.ml"; true,"../header"; true,"common/utils.ml"; true,"common/file_util.ml"; true,"common/argc.ml"; true,"common/log.ml"; true,"common/shell.ml"; true,"common/ocaml_config.ml"; true,"common/app_config.ml"; true,"common/spawn.ml"; true,"task.ml"; true,"build_script_command.ml"; true,"oebuild/oebuild_util.ml"; true,"oebuild/oebuild_table.ml"; true,"oebuild/oebuild_dag.ml"; true,"oebuild/oebuild_dep.ml"; true,"oebuild/oebuild_dep_dag.ml"; true,"oebuild/oebuild_parallel.ml"; true,"oebuild/oebuild.ml"; true,"build_script_util.ml"];
+    et_phase                 = Some Compile;
+    et_always_run_in_project = true;
+    et_always_run_in_script  = true;
+    et_readonly              = false;
+    et_visible               = true;
+  });
+  
+  11, (fun command -> {
     et_name                  = "mkrelease";
     et_env                   = [];
     et_env_replace           = false;
     et_dir                   = "..";
     et_cmd                   = "ocaml";
     et_args                  = [true,"tools/mkrelease.ml"];
+    et_outputs               = [];
+    et_deps                  = [];
     et_phase                 = Some Before_clean;
     et_always_run_in_project = false;
-    et_always_run_in_script  = false;
+    et_always_run_in_script  = true;
     et_readonly              = false;
     et_visible               = true;
   });
   
-  3, (fun command -> {
+  12, (fun command -> {
     et_name                  = "mkversion";
     et_env                   = [];
     et_env_replace           = false;
     et_dir                   = "../tools";
     et_cmd                   = "ocaml";
     et_args                  = [true,"mkversion.ml"; true,"2.0.0-ocaml530"];
+    et_outputs               = [];
+    et_deps                  = [];
     et_phase                 = Some Before_clean;
     et_always_run_in_project = false;
-    et_always_run_in_script  = false;
+    et_always_run_in_script  = true;
     et_readonly              = false;
     et_visible               = true;
   });
   
-  4, (fun command -> {
+  13, (fun command -> {
     et_name                  = "generate_oebuild_script";
     et_env                   = [];
     et_env_replace           = false;
-    et_dir                   = "..";
+    et_dir                   = ".";
     et_cmd                   = "ocaml";
-    et_args                  = [true,"tools/prepare_build.ml"; true,"-generate-oebuild-script"];
+    et_args                  = [true,"-I"; true,"+unix"; true,"-I"; true,"+str"; true,"str.cma"; true,"unix.cma"; true,"generate_oebuild_script.ml"];
+    et_outputs               = [];
+    et_deps                  = [];
     et_phase                 = Some Before_clean;
     et_always_run_in_project = false;
-    et_always_run_in_script  = false;
+    et_always_run_in_script  = true;
     et_readonly              = false;
     et_visible               = true;
   });
   
-  5, (fun command -> {
+  14, (fun command -> {
     et_name                  = "Install OCamlEditor";
     et_env                   = [];
     et_env_replace           = false;
     et_dir                   = "..";
     et_cmd                   = "ocaml";
-    et_args                  = [true,"tools/install.ml"; 
-                                command = `Install, (match !arg_0_prefix with Some _ -> "-prefix" | _ -> ""); 
-                                command = `Install, (match !arg_0_prefix with Some x -> sprintf "%s" x | _ -> "")];
+    et_args                  = [true,"tools/install.ml"];
+    et_outputs               = [];
+    et_deps                  = [];
     et_phase                 = Some Before_clean;
     et_always_run_in_project = false;
-    et_always_run_in_script  = false;
+    et_always_run_in_script  = true;
     et_readonly              = false;
     et_visible               = true;
   });
   
-  6, (fun command -> {
+  15, (fun command -> {
     et_name                  = "Uninstall OCamlEditor";
     et_env                   = [];
     et_env_replace           = false;
     et_dir                   = "..";
     et_cmd                   = "ocaml";
-    et_args                  = [true,"tools/uninstall.ml"; 
-                                command = `Uninstall, (match !arg_1_prefix with Some _ -> "-prefix" | _ -> ""); 
-                                command = `Uninstall, (match !arg_1_prefix with Some x -> sprintf "%s" x | _ -> "")];
+    et_args                  = [true,"tools/uninstall.ml"];
+    et_outputs               = [];
+    et_deps                  = [];
     et_phase                 = Some Before_clean;
     et_always_run_in_project = false;
-    et_always_run_in_script  = false;
+    et_always_run_in_script  = true;
     et_readonly              = false;
     et_visible               = true;
   });
   
-  7, (fun command -> {
+  16, (fun command -> {
     et_name                  = "distclean";
     et_env                   = [];
     et_env_replace           = false;
     et_dir                   = "..";
     et_cmd                   = "ocaml";
     et_args                  = [true,"tools/distclean.ml"];
+    et_outputs               = [];
+    et_deps                  = [];
     et_phase                 = Some Before_clean;
     et_always_run_in_project = false;
-    et_always_run_in_script  = false;
+    et_always_run_in_script  = true;
     et_readonly              = false;
     et_visible               = true;
   });
   
-  8, (fun command -> {
+  17, (fun command -> {
     et_name                  = "install";
     et_env                   = [];
     et_env_replace           = false;
     et_dir                   = "..";
     et_cmd                   = "ocaml";
     et_args                  = [true,"tools/findlib.ml"; true,"install"];
+    et_outputs               = [];
+    et_deps                  = [];
     et_phase                 = None;
     et_always_run_in_project = false;
     et_always_run_in_script  = false;
@@ -3172,13 +3429,15 @@ let external_tasks = [
     et_visible               = true;
   });
   
-  9, (fun command -> {
+  18, (fun command -> {
     et_name                  = "uninstall";
     et_env                   = [];
     et_env_replace           = false;
     et_dir                   = "..";
     et_cmd                   = "ocaml";
     et_args                  = [true,"tools/findlib.ml"; true,"uninstall"];
+    et_outputs               = [];
+    et_deps                  = [];
     et_phase                 = None;
     et_always_run_in_project = false;
     et_always_run_in_script  = false;
@@ -3186,13 +3445,15 @@ let external_tasks = [
     et_visible               = true;
   });
   
-  10, (fun command -> {
+  19, (fun command -> {
     et_name                  = "reinstall";
     et_env                   = [];
     et_env_replace           = false;
     et_dir                   = "..";
     et_cmd                   = "ocaml";
     et_args                  = [true,"tools/findlib.ml"; true,"reinstall"];
+    et_outputs               = [];
+    et_deps                  = [];
     et_phase                 = None;
     et_always_run_in_project = false;
     et_always_run_in_script  = false;
@@ -3200,13 +3461,15 @@ let external_tasks = [
     et_visible               = true;
   });
   
-  11, (fun command -> {
+  20, (fun command -> {
     et_name                  = "print";
     et_env                   = [];
     et_env_replace           = false;
     et_dir                   = "..";
     et_cmd                   = "ocaml";
     et_args                  = [true,"tools/findlib.ml"; true,"print"];
+    et_outputs               = [];
+    et_deps                  = [];
     et_phase                 = None;
     et_always_run_in_project = false;
     et_always_run_in_script  = false;
@@ -3217,9 +3480,9 @@ let external_tasks = [
 
 
 let general_commands = [
-  `Distclean, (7, "distclean");
-  `Install, (5, "Install OCamlEditor");
-  `Uninstall, (6, "Uninstall OCamlEditor");
+  `Distclean, (16, "distclean");
+  `Install, (14, "Install OCamlEditor");
+  `Uninstall, (15, "Uninstall OCamlEditor");
 ]
 
 
@@ -3227,7 +3490,37 @@ let general_commands = [
 
 let targets = [
   
-  (* 0 *)
+  (* 1 *)
+  "ocamleditor", {
+    descr                = "";
+    num                  = 1;
+    id                   = 12;
+    output_name          = "ocamleditor";
+    target_type          = Executable;
+    compilation_bytecode = false;
+    compilation_native   = true;
+    toplevel_modules     = "ocamleditor.ml";
+    package              = "atdgen-runtime,cairo2,compiler-libs,curl,dynlink,inotify,lablgtk3,ocp-indent.lib,odoc-parser,ppx_deriving.show,str,unix,xml-light,yojson";
+    search_path          = "gmisclib common otherwidgets oebuild"; (* -I *)
+    required_libraries   = "ocamlcommon gmisclib common otherwidgets oebuildlib ocamleditor_lib";
+    compiler_flags       = "-w -s-y-x-m -g";
+    linker_flags         = "-g";
+    thread               = true;
+    vmthread             = false;
+    pp                   = "";
+    inline               = Some 5;
+    nodep                = true;
+    dontlinkdep          = false;
+    dontaddopt           = false;
+    library_install_dir  = ""; (* Relative to the Standard Library Directory *)
+    other_objects        = "";
+    external_tasks       = [];
+    restrictions         = [];
+    dependencies         = [14; 19; 16; 22];
+    show                 = true;
+  };
+  
+  (* 1 *)
   "common", {
     descr                = "";
     num                  = 0;
@@ -3257,37 +3550,7 @@ let targets = [
     show                 = false;
   };
   
-  (* 0 *)
-  "icons", {
-    descr                = "";
-    num                  = 0;
-    id                   = 10;
-    output_name          = "icons/icons";
-    target_type          = Library;
-    compilation_bytecode = true;
-    compilation_native   = true;
-    toplevel_modules     = "icons/icons.ml";
-    package              = "lablgtk2";
-    search_path          = "common icons"; (* -I *)
-    required_libraries   = "";
-    compiler_flags       = "-g";
-    linker_flags         = "-g";
-    thread               = false;
-    vmthread             = false;
-    pp                   = "";
-    inline               = None;
-    nodep                = false;
-    dontlinkdep          = false;
-    dontaddopt           = false;
-    library_install_dir  = ""; (* Relative to the Standard Library Directory *)
-    other_objects        = "";
-    external_tasks       = [0];
-    restrictions         = [];
-    dependencies         = [4];
-    show                 = false;
-  };
-  
-  (* 0 *)
+  (* 1 *)
   "oebuildlib", {
     descr                = "";
     num                  = 0;
@@ -3317,10 +3580,10 @@ let targets = [
     show                 = false;
   };
   
-  (* 1 *)
+  (* 2 *)
   "oebuild", {
     descr                = "";
-    num                  = 1;
+    num                  = 2;
     id                   = 5;
     output_name          = "oebuild/oebuild";
     target_type          = Executable;
@@ -3347,17 +3610,17 @@ let targets = [
     show                 = true;
   };
   
-  (* 2 *)
+  (* 3 *)
   "gmisclib", {
     descr                = "Miscellaneous widgets based on LablGtk2.";
-    num                  = 2;
+    num                  = 3;
     id                   = 8;
     output_name          = "gmisclib";
     target_type          = Library;
     compilation_bytecode = true;
     compilation_native   = true;
     toplevel_modules     = "gmisclib/gmisclib.ml";
-    package              = "lablgtk2";
+    package              = "cairo2,lablgtk3";
     search_path          = "gmisclib +unix"; (* -I *)
     required_libraries   = "";
     compiler_flags       = "-g";
@@ -3377,7 +3640,7 @@ let targets = [
     show                 = true;
   };
   
-  (* 2 *)
+  (* 3 *)
   "otherwidgets", {
     descr                = "";
     num                  = 0;
@@ -3387,8 +3650,8 @@ let targets = [
     compilation_bytecode = true;
     compilation_native   = true;
     toplevel_modules     = "otherwidgets/otherwidgets.ml";
-    package              = "lablgtk2";
-    search_path          = "icons common otherwidgets gmisclib"; (* -I *)
+    package              = "cairo2,lablgtk3";
+    search_path          = "common otherwidgets gmisclib"; (* -I *)
     required_libraries   = "gmisclib";
     compiler_flags       = "-w -s-y -g";
     linker_flags         = "-w -s-y -g";
@@ -3407,25 +3670,25 @@ let targets = [
     show                 = false;
   };
   
-  (* 3 *)
+  (* 4 *)
   "ocamleditor-lib", {
     descr                = "";
-    num                  = 3;
+    num                  = 4;
     id                   = 14;
     output_name          = "ocamleditor_lib";
     target_type          = Library;
     compilation_bytecode = false;
     compilation_native   = true;
     toplevel_modules     = "ocamleditor_lib.ml";
-    package              = "atdgen-runtime,curl,dynlink,lablgtk2,ocamldiff,ocp-indent.lib,str,unix,xml-light,yojson,compiler-libs,odoc,ocamldoc,inotify";
-    search_path          = "gmisclib common icons otherwidgets oebuild "; (* -I *)
+    package              = "atdgen-runtime,cairo2,compiler-libs,curl,dynlink,inotify,lablgtk3,ocp-indent.lib,odoc-parser,ppx_deriving.show,str,unix,xml-light,yojson";
+    search_path          = "gmisclib common otherwidgets oebuild "; (* -I *)
     required_libraries   = "";
     compiler_flags       = "-w -s-y-x-m -g";
     linker_flags         = "-g";
     thread               = true;
     vmthread             = false;
     pp                   = "";
-    inline               = Some 50;
+    inline               = Some 5;
     nodep                = false;
     dontlinkdep          = false;
     dontaddopt           = false;
@@ -3434,36 +3697,6 @@ let targets = [
     external_tasks       = [];
     restrictions         = [];
     dependencies         = [4; 10; 5; 28; 8; 9; 20];
-    show                 = true;
-  };
-  
-  (* 4 *)
-  "ocamleditor", {
-    descr                = "";
-    num                  = 4;
-    id                   = 12;
-    output_name          = "ocamleditor";
-    target_type          = Executable;
-    compilation_bytecode = false;
-    compilation_native   = true;
-    toplevel_modules     = "ocamleditor.ml";
-    package              = "atdgen-runtime,curl,dynlink,lablgtk2,ocamldiff,ocp-indent.lib,str,unix,xml-light,yojson,compiler-libs,odoc,ocamldoc,inotify";
-    search_path          = "gmisclib common icons otherwidgets oebuild"; (* -I *)
-    required_libraries   = "ocamlcommon ocamldoc/odoc_info gmisclib common icons otherwidgets oebuildlib ocamleditor_lib";
-    compiler_flags       = "-w -s-y-x-m -g";
-    linker_flags         = "-g";
-    thread               = true;
-    vmthread             = false;
-    pp                   = "";
-    inline               = Some 50;
-    nodep                = true;
-    dontlinkdep          = false;
-    dontaddopt           = false;
-    library_install_dir  = ""; (* Relative to the Standard Library Directory *)
-    other_objects        = "";
-    external_tasks       = [];
-    restrictions         = [];
-    dependencies         = [14; 19; 16; 22];
     show                 = true;
   };
   
@@ -3477,9 +3710,9 @@ let targets = [
     compilation_bytecode = true;
     compilation_native   = false;
     toplevel_modules     = "ocamleditor.ml";
-    package              = "atdgen-runtime,curl,dynlink,lablgtk2,ocamldiff,ocp-indent.lib,str,unix,xml-light,yojson,compiler-libs,odoc,ocamldoc,inotify";
-    search_path          = "gmisclib common icons otherwidgets oebuild "; (* -I *)
-    required_libraries   = "ocamlcommon ocamldoc/odoc_info gmisclib common icons otherwidgets oebuildlib ocamleditor_lib";
+    package              = "atdgen-runtime,cairo2,compiler-libs,curl,dynlink,inotify,lablgtk3,ocp-indent.lib,odoc-parser,ppx_deriving.show,str,unix,xml-light,yojson";
+    search_path          = "gmisclib common otherwidgets oebuild "; (* -I *)
+    required_libraries   = "ocamlcommon gmisclib common otherwidgets oebuildlib ocamleditor_lib";
     compiler_flags       = "-w -s-y-x-m -g";
     linker_flags         = "-g";
     thread               = true;
@@ -3521,43 +3754,13 @@ let targets = [
     dontaddopt           = false;
     library_install_dir  = ""; (* Relative to the Standard Library Directory *)
     other_objects        = "";
-    external_tasks       = [1];
+    external_tasks       = [0; 1; 2; 3; 4; 5; 6; 7; 8; 9; 10];
     restrictions         = [];
     dependencies         = [];
     show                 = false;
   };
   
-  (* 6 *)
-  "launcher", {
-    descr                = "Utility to open OCaml files from the file manager";
-    num                  = 6;
-    id                   = 28;
-    output_name          = "ocamleditorw";
-    target_type          = Executable;
-    compilation_bytecode = false;
-    compilation_native   = true;
-    toplevel_modules     = "ocamleditor_launcher.ml";
-    package              = "unix,str";
-    search_path          = "common"; (* -I *)
-    required_libraries   = "common";
-    compiler_flags       = "-compact";
-    linker_flags         = "-compact";
-    thread               = false;
-    vmthread             = false;
-    pp                   = "";
-    inline               = None;
-    nodep                = false;
-    dontlinkdep          = false;
-    dontaddopt           = true;
-    library_install_dir  = ""; (* Relative to the Standard Library Directory *)
-    other_objects        = "";
-    external_tasks       = [];
-    restrictions         = ["OCAML(system<>mingw)"];
-    dependencies         = [];
-    show                 = true;
-  };
-  
-  (* 6 *)
+  (* 5 *)
   "tools", {
     descr                = "";
     num                  = 0;
@@ -3581,13 +3784,13 @@ let targets = [
     dontaddopt           = false;
     library_install_dir  = ""; (* Relative to the Standard Library Directory *)
     other_objects        = "";
-    external_tasks       = [2; 3; 4; 5; 6; 7];
+    external_tasks       = [11; 12; 13; 14; 15; 16];
     restrictions         = [];
     dependencies         = [];
     show                 = false;
   };
   
-  (* 6 *)
+  (* 5 *)
   "FINDLIB-TOOLS", {
     descr                = "";
     num                  = 0;
@@ -3611,7 +3814,7 @@ let targets = [
     dontaddopt           = false;
     library_install_dir  = ""; (* Relative to the Standard Library Directory *)
     other_objects        = "";
-    external_tasks       = [8; 9; 10; 11];
+    external_tasks       = [17; 18; 19; 20];
     restrictions         = [];
     dependencies         = [];
     show                 = false;

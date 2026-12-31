@@ -34,43 +34,49 @@ class view ~(editor : Editor.editor) ?(task_kind=(`OTHER : Task.kind)) ~task ?pa
   let project           = editor#project in
   let vbox              = GPack.vbox ?packing () in
   let hbox              = GPack.hbox ~packing:vbox#add () in
-  let tooltips          = GData.tooltips () in
   let toolbar           = GButton.toolbar ~orientation:`VERTICAL ~style:`ICONS ~packing:hbox#pack () in
   let _                 = toolbar#set_icon_size `MENU in
   let sw                = GBin.scrolled_window ~shadow_type:`NONE ~hpolicy:`AUTOMATIC ~vpolicy:`AUTOMATIC ~packing:hbox#add () in
   let button_detach     = GButton.tool_button ~label:"Detach" ~packing:toolbar#insert () in
-  let _                 = button_detach#set_icon_widget (Gtk_util.label_icon "\u{eb23} ")#coerce in
+  let _                 = button_detach#set_icon_widget (Gtk_util.label_icon Icon_set.detach_window)#coerce in
+  let _                 = button_detach#misc#set_name "menubarbutton" in
   let _                 = GButton.separator_tool_item ~packing:toolbar#insert () in
   (*  *)
   let button_stop       = GButton.tool_button ~packing:toolbar#insert () in
-  let _                 = button_stop#set_icon_widget (Gtk_util.label_icon ~color:"red" "\u{f04d}")#coerce in
-  let _                 = tooltips#set_tip ~text:"Kill Process" button_stop#coerce in
+  let _                 = button_stop#set_icon_widget (Gtk_util.label_icon ~color:"red" Icon_set.search_stop)#coerce in
+  let _                 = button_stop#misc#set_name "menubarbutton" in
+  let _                 = button_stop#set_tooltip_text "Kill Process" in
   let button_run        = GButton.tool_button ~packing:toolbar#insert () in
+  let _                 = button_run#misc#set_name "menubarbutton" in
   let _                 = button_run#set_icon_widget begin match task_kind with
       | `OTHER | `RUN ->
-          tooltips#set_tip ~text:"Start" button_run#coerce;
-          (Gtk_util.label_icon ~color:"forestgreen" "\u{f04b}")#coerce;
+          button_run#set_tooltip_text "Start";
+          (Gtk_util.label_icon ~color:"forestgreen" Icon_set.toolbar_run)#coerce;
       | `CLEAN | `CLEANALL ->
-          tooltips#set_tip ~text:task.Task.et_name button_run#coerce;
-          (Icons.create (??? Icons.clear_build_16))#coerce;
+          button_run#set_tooltip_text task.Task.et_name;
+          (Gtk_util.label_icon Icon_set.toolbar_clean)#coerce;
       | `ANNOT | `COMPILE ->
-          tooltips#set_tip ~text:task.Task.et_name button_run#coerce;
-          (Gtk_util.label_icon ~color:"forestgreen" "\u{eba2}")#coerce;
+          button_run#set_tooltip_text task.Task.et_name;
+          (Gtk_util.label_icon ~color:"forestgreen" Icon_set.console_compile)#coerce;
     end#coerce in
   let _                 = GButton.separator_tool_item ~packing:toolbar#insert () in
   (*  *)
   let button_clear      = GButton.tool_button ~packing:toolbar#insert () in
-  let _                 = tooltips#set_tip ~text:"Clear Messages" button_clear#coerce in
-  let _                 = button_clear#set_icon_widget (Gtk_util.label_icon "\u{eabf} ")#coerce in
+  let _                 = button_clear#misc#set_name "menubarbutton" in
+  let _                 = button_clear#set_tooltip_text "Clear Messages" in
+  let _                 = button_clear#set_icon_widget (Gtk_util.label_icon Icon_set.console_clear)#coerce in
   let button_incr_font  = GButton.tool_button ~packing:toolbar#insert () in
-  let _                 = tooltips#set_tip ~text:"Increase Font Size" button_incr_font#coerce in
-  let _                 = button_incr_font#set_icon_widget (Gtk_util.label_icon "\u{f09f4} ")#coerce in
+  let _                 = button_incr_font#misc#set_name "menubarbutton" in
+  let _                 = button_incr_font#set_tooltip_text "Increase Font Size" in
+  let _                 = button_incr_font#set_icon_widget (Gtk_util.label_icon Icon_set.editor_font_increase)#coerce in
   let button_decr_font  = GButton.tool_button ~packing:toolbar#insert () in
-  let _                 = tooltips#set_tip ~text:"Decrease Font Size" button_decr_font#coerce in
-  let _                 = button_decr_font#set_icon_widget (Gtk_util.label_icon "\u{f09f3} ")#coerce in
+  let _                 = button_decr_font#misc#set_name "menubarbutton" in
+  let _                 = button_decr_font#set_tooltip_text "Decrease Font Size" in
+  let _                 = button_decr_font#set_icon_widget (Gtk_util.label_icon Icon_set.editor_font_decrease)#coerce in
   let button_wrap       = GButton.toggle_tool_button ~packing:toolbar#insert () in
-  let _                 = tooltips#set_tip ~text:"Word Wrap" button_wrap#coerce in
-  let _                 = button_wrap#set_icon_widget (Gtk_util.label_icon "\u{eb80} ")#coerce in
+  let _                 = button_wrap#misc#set_name "menubarbutton" in
+  let _                 = button_wrap#set_tooltip_text "Word Wrap" in
+  let _                 = button_wrap#set_icon_widget (Gtk_util.label_icon Icon_set.editor_word_wrap)#coerce in
   (*  *)
   let view              = GText.view ~editable:(task_kind = `RUN) ~cursor_visible:true ~packing:sw#add () in
   let _                 = view#set_right_margin 2 in
@@ -79,8 +85,7 @@ class view ~(editor : Editor.editor) ?(task_kind=(`OTHER : Task.kind)) ~task ?pa
       view#set_wrap_mode (if button_wrap#get_active then `WORD else `NONE)
     end in
   let _                 = button_clear#connect#clicked ~callback:(fun () -> view#buffer#set_text "") in
-  let _                 = button_wrap#set_active true in
-  object (self)
+  let _                 = button_wrap#set_active true in  object (self)
     inherit GObj.widget vbox#as_widget
     inherit Messages.page ~role:"task-console" as super
 
@@ -103,10 +108,9 @@ class view ~(editor : Editor.editor) ?(task_kind=(`OTHER : Task.kind)) ~task ?pa
     method set_tab_label label = tab_label <- Some label
     method tab_label = match tab_label with Some x -> x | _ -> assert false
 
-    method! parent_changed messages =
-      super#parent_changed messages;
+    method! holder_changed messages =
       toolbar#misc#hide();
-      if messages = Messages.vmessages then begin
+      if messages = Messages.vmessages() then begin
         toolbar#set_orientation `VERTICAL;
         toolbar#misc#reparent hbox#coerce;
         hbox#set_child_packing ~expand:false ~fill:false toolbar#coerce;
@@ -178,13 +182,13 @@ class view ~(editor : Editor.editor) ?(task_kind=(`OTHER : Task.kind)) ~task ?pa
               None
             end
         | Some _ ->
-            GtkThread2.async self#present ();
+            GtkThread.async self#present ();
             if use_thread then
               (match thread_run with None -> assert false | Some th -> Some th)
             else None
       in
       (* Disconnect previous callback assiciated with button_run and connect with a new one. *)
-      GtkThread2.sync begin fun () ->
+      GtkThread.sync begin fun () ->
         begin
           try
             let sid = List.assoc button_run#misc#get_oid button_run_signals in
@@ -203,7 +207,7 @@ class view ~(editor : Editor.editor) ?(task_kind=(`OTHER : Task.kind)) ~task ?pa
 
     method private do_run task =
       let finally () =
-        GtkThread2.sync begin fun () ->
+        GtkThread.sync begin fun () ->
           self#close();
           if has_errors then begin
             (*play "error.wav";*)
@@ -220,7 +224,7 @@ class view ~(editor : Editor.editor) ?(task_kind=(`OTHER : Task.kind)) ~task ?pa
         end ()
       in
       has_errors <- false;
-      GtkThread2.async begin fun () ->
+      GtkThread.async begin fun () ->
         (try view#buffer#delete_mark (`NAME "first_error_line");
          with GText.No_such_mark("first_error_line") -> ());
         tag_locations <- [];
@@ -229,7 +233,7 @@ class view ~(editor : Editor.editor) ?(task_kind=(`OTHER : Task.kind)) ~task ?pa
       (** Process start *)
       let proc, cmd_line = Task_process.create task in
       (** Print command line *)
-      GtkThread2.async begin fun () ->
+      GtkThread.async begin fun () ->
         self#view#set_editable true;
         button_run#misc#set_sensitive false;
         button_stop#misc#set_sensitive true;
@@ -260,7 +264,7 @@ class view ~(editor : Editor.editor) ?(task_kind=(`OTHER : Task.kind)) ~task ?pa
             begin fun ic ->
               let line = input_line ic in
               let line = if Glib.Utf8.validate line then line else Convert.to_utf8 line in
-              GtkThread2.async begin fun line ->
+              GtkThread.async begin fun line ->
                 Mutex.lock m_write;
                 signal_enabled <- false;
                 view#buffer#insert ~iter:(self#buffer#get_iter `END) ~tag_names:["output"] (line ^ "\n");
@@ -294,7 +298,7 @@ class view ~(editor : Editor.editor) ?(task_kind=(`OTHER : Task.kind)) ~task ?pa
               let tag = if warning_line then "warning" else "error" in
               let is_location_line = Str.string_match re_error_line line 0 in
               let is_location_line = is_location_line || (Str.string_match re_assert_failure line 0) in
-              GtkThread2.async begin fun line ->
+              GtkThread.async begin fun line ->
                 Mutex.lock m_write;
                 signal_enabled <- false;
                 let stop = self#buffer#get_iter `END in
@@ -350,7 +354,7 @@ class view ~(editor : Editor.editor) ?(task_kind=(`OTHER : Task.kind)) ~task ?pa
       ignore (button_detach#connect#clicked ~callback:(fun () -> self#detach button_detach));
       ignore (button_incr_font#connect#clicked ~callback:(fun () -> Gtk_util.increase_font_size ~increment:1 view |> ignore));
       ignore (button_decr_font#connect#clicked ~callback:(fun () -> Gtk_util.increase_font_size ~increment:(-1) view |> ignore));
-      ignore (Messages.vmessages#connect#remove_page ~callback:begin fun child ->
+      ignore ((Messages.vmessages())#connect#remove_page ~callback:begin fun child ->
           if child#misc#get_oid = vbox#misc#get_oid then begin
             match process with None -> () | Some _ ->
               Dialog.process_still_active ~name:task.Task.et_name
@@ -360,7 +364,7 @@ class view ~(editor : Editor.editor) ?(task_kind=(`OTHER : Task.kind)) ~task ?pa
       (** Input of the user redirected to the outchan of the process *)
       if task_kind = `RUN then begin
         ignore (view#buffer#connect#after#insert_text ~callback:begin fun it txt ->
-            if process <> None && signal_enabled then (GtkThread2.sync begin fun () ->
+            if process <> None && signal_enabled then (GtkThread.sync begin fun () ->
                 let start = it#backward_chars (String.length txt) in
                 view#buffer#apply_tag_by_name "input" ~start ~stop:(view#buffer#get_iter `INSERT);
                 match process_outchan with
@@ -392,9 +396,9 @@ class view ~(editor : Editor.editor) ?(task_kind=(`OTHER : Task.kind)) ~task ?pa
                 try int_of_string (Str.matched_group (group + 3) !line)
                 with Invalid_argument _ -> start
               in
-              let parent = project.Prj.root // Prj.default_dir_src in
+              let parent = project.Prj.local.Prj.root // Prj.default_dir_src in
               let filename = List.fold_left (fun acc x -> acc // x) parent (Utils.filename_split basename) in
-              ignore (editor#open_file ~active:true ~scroll_offset:0 ~offset:0 ?remote:None filename);
+              ignore (editor#open_file ~active:true ~offset:0 ?remote:None filename);
               match editor#get_page (`FILENAME filename) with
               | None -> false
               | Some page ->
@@ -411,7 +415,7 @@ class view ~(editor : Editor.editor) ?(task_kind=(`OTHER : Task.kind)) ~task ?pa
                       let len = Convert.offset_from_pos (buf#get_text ~start:it ~stop:buf#end_iter ()) ~pos:len in
                       buf#select_range where (it#forward_chars len);
                       if (buf#get_iter `INSERT)#compare (buf#get_iter `SEL_BOUND) = 0 then (ignore(buf#select_word()));
-                      ignore (page#view#scroll_lazy where);
+                      ignore (page#view#scroll_aligned where);
                       page#view#misc#grab_focus();
                     end;
                     true
@@ -485,7 +489,7 @@ let create ~editor task_kind task =
         match task_kind with
         | `RUN (*| `OTHER*) ->
             let box = GPack.hbox ~spacing:3 () in
-            let icon = (Icons.create (??? Icons.start_10)) in
+            let icon = Gtk_util.label_icon ~color:"forestgreen" ~width:12 Icon_set.toolbar_run in
             box#pack icon#coerce;
             let label = GMisc.label ~text:task.Task.et_name ~packing:box#pack () in
             box#coerce, Some begin fun active ->
@@ -506,8 +510,7 @@ let create ~editor task_kind task =
       end;
       page#set_tab_label label;
       page#set_title task.Task.et_name;
-      Gaux.may icon ~f:(fun icon -> page#set_icon (Some icon#pixbuf));
-      if task.Task.et_visible then Messages.vmessages#append_page ~label_widget ~with_spinner:(task_kind <> `RUN) page#as_page;
+      if task.Task.et_visible then (Messages.vmessages())#append_page ~label_widget ~with_spinner:(task_kind <> `RUN) page#as_page;
       page#connect#working_status_changed ~callback:begin fun active ->
         (match set_active_func with None -> page#is_working#set | Some f -> f) active
       end |> ignore;
@@ -519,19 +522,21 @@ let create ~editor task_kind task =
 (** exec_sync *)
 let exec_sync ?run_cb ?(use_thread=true) ?(at_exit=ignore) ~editor task_groups =
   let mode : [`all | `group | `single] = `single in
-  let f tasks =
-    try
-      Project.stop_file_watcher editor#project;
-      tasks
-      |> List.fold_left begin fun acc (task_kind, task) ->
+  let run tasks =
+    Project.Index.stop_watcher editor#project;
+    Fun.protect ~finally:begin fun () ->
+      Project.Index.start_watcher editor#project;
+      at_exit()
+    end begin fun () ->
+      tasks |> List.fold_left begin fun acc (task_kind, task) ->
         let console =
           match acc with
           | Some console when mode = `all || mode = `group ->
               console#set_task task;
               console
-          | _ -> GtkThread2.sync (create ~editor task_kind) task
+          | _ -> GtkThread.sync (create ~editor task_kind) task
         in
-        (*if mode = `single then (GtkThread2.async console#tab_label#set_text task.Task.et_name);*)
+        (*if mode = `single then (GtkThread.async console#tab_label#set_text task.Task.et_name);*)
         begin
           match console#run ?run_cb ~use_thread:true () with
           | None -> ();
@@ -540,25 +545,19 @@ let exec_sync ?run_cb ?(use_thread=true) ?(at_exit=ignore) ~editor task_groups =
         if console#has_errors || console#killed then (raise Exit);
         Some console
       end None
-      |> ignore;
-      Project.start_file_watcher editor#project;
-      at_exit()
-    with Exit ->
-      Project.start_file_watcher editor#project;
-      at_exit();
-      raise Exit
+      |> ignore
+    end
   in
   let g () =
     try
       begin
         match mode with
-        | `group -> List.iter (fun ts -> f ts) task_groups
-        | `all | `single -> f (List.flatten task_groups)
+        | `group -> List.iter (fun ts -> run ts) task_groups
+        | `all | `single -> run (List.flatten task_groups)
       end;
     with Exit -> ()
   in
   if use_thread then (ignore(Thread.create g ())) else (g ())
-
 
 (** exec *)
 let exec ~editor ?use_thread ?(with_deps=false) task_kind target =
@@ -603,7 +602,7 @@ let exec ~editor ?use_thread ?(with_deps=false) task_kind target =
   let build_name = sprintf "Build \xC2\xAB%s\xC2\xBB" (Filename.basename target.name) in
   let compile_buffer = fun () ->
     (* N.B. compile_buffer also updates ocaml-index *)
-    GtkThread2.async editor#with_current_page (fun p -> p#compile_buffer ?join:None ());
+    GtkThread.async editor#with_current_page (fun p -> p#compile_buffer ?join:None ());
   in
   match task_kind with
   | `CLEANALL ->
@@ -637,10 +636,14 @@ let exec ~editor ?use_thread ?(with_deps=false) task_kind target =
   | `CLEAN -> exec_sync ~editor [tasks_clean ()];
   | `ANNOT -> exec_sync ~editor [tasks_annot ()];
   | `COMPILE ->
-      let rec f () = exec_sync ~run_cb:f ~editor ~at_exit:compile_buffer (tasks_compile ~name:build_name ~build_deps ~can_compile_native target) in
+      let rec f () =
+        exec_sync ~run_cb:f ~editor ~at_exit:compile_buffer
+          (tasks_compile ~name:build_name ~build_deps ~can_compile_native target)
+      in
       f()
   | `COMPILE_ONLY ->
-      exec_sync ~editor ~at_exit:compile_buffer (tasks_compile ~flags:["-c"] ~name:compile_name ~build_deps ~can_compile_native target);
+      exec_sync ~editor ~at_exit:compile_buffer
+        (tasks_compile ~flags:["-c"] ~name:compile_name ~build_deps ~can_compile_native target)
   | `RCONF rc ->
       if Oebuild.check_restrictions target.restrictions then
         let compilation = if target.Target.opt then Oebuild.Native else Oebuild.Bytecode in
@@ -657,8 +660,15 @@ let exec ~editor ?use_thread ?(with_deps=false) task_kind target =
           match rc.Rconf.build_task with
           | `NONE -> []
           | `CLEAN -> [tasks_clean ()]
-          | `COMPILE -> tasks_compile ~name:build_name ~build_deps ~can_compile_native target
-          | `REBUILD -> [(tasks_clean ()); List.flatten (tasks_compile ~name:build_name ~build_deps ~can_compile_native target)]
+          | `COMPILE ->
+              tasks_compile ~name:build_name ~build_deps ~can_compile_native target
+          | `REBUILD ->
+              [
+                (tasks_clean ());
+                List.flatten
+                  (tasks_compile
+                     ~name:build_name ~build_deps ~can_compile_native target)
+              ]
           | `ETASK name ->
               let etask = List.find ((=) name) target.Target.external_tasks in
               [[`OTHER, etask]]
@@ -689,9 +699,3 @@ let exec ~editor ?use_thread ?(with_deps=false) task_kind target =
       let rec f () = ignore (exec_sync ~run_cb:f ~editor [tasks]) in
       f();
   | _ -> assert false
-
-
-
-
-
-

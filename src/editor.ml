@@ -24,6 +24,7 @@ open GUtil
 open Utils
 open Printf
 open Preferences
+open Option_syntax
 
 module Log = Common.Log.Make(struct let prefix = "EDITOR" end)
 let _ =
@@ -34,10 +35,7 @@ let set_menu_item_nav_history_sensitive = ref (fun () -> failwith "set_menu_item
 
 (** Editor *)
 class editor () =
-  let hpaned = GPack.paned `HORIZONTAL () in
-  let notebook = GPack.notebook ~tab_border:0 ~show_border:true
-      ~packing:(hpaned#pack2 ~resize:true ~shrink:true) ~scrollable:true () in
-  let _ = hpaned#set_position Preferences.preferences#get.outline_width in
+  let notebook = GPack.notebook ~border_width:0 ~show_border:true ~scrollable:true () in
   let incremental_search = new Incremental_search.incremental () in
   let switch_page = new switch_page () in
   let remove_page = new remove_page () in
@@ -49,15 +47,16 @@ class editor () =
   let changed = new changed () in
   let add_page = new add_page () in
   object (self)
-    inherit GObj.widget hpaned#as_widget
+    inherit GObj.widget notebook#as_widget
 
     (*val mutable closing_all = false*)
     val mutable history_switch_page_locked = false
     val mutable pages = []
     val mutable pages_cache = []
     val mutable project = Project.create ~filename:"untitled.xyz" ()
-    val tout_delim = Timeout.create ~delay:1.5 ~len:3 ()
-    val tout_fast = Timeout.create ~delay:0.3 ~len:2 ()
+    val debouncer_mark_ref = Debouncer.create ~ms:300 ()
+    val debouncer_colorize = Debouncer.create ~ms:300 ()
+    val debouncer_mark_words = Debouncer.create ~ms:300 ()
     val location_history = Location_history.create()
     val mutable file_history =
       File_history.create
@@ -68,13 +67,8 @@ class editor () =
     val show_global_gutter = new GUtil.variable false
     val mutable show_whitespace_chars = Preferences.preferences#get.editor_show_whitespace_chars
     val mutable word_wrap = Preferences.preferences#get.editor_wrap
-    val mutable show_outline = true
 
     method status_message = notification#call
-
-    method tout_delim = tout_delim
-
-    method paned = hpaned
 
     method create_file ?remote filename = Editor_file.create ?remote filename
 
@@ -88,14 +82,17 @@ class editor () =
         if not history_switch_page_locked then (switch_page#call page)
       end
 
-    method show_outline = show_outline
-
-    method set_show_outline show =
-      if show then
-        pages |> List.iter (fun page -> page#show_outline())
-      else
-        pages |> List.iter (fun page -> page#hide_outline());
-      show_outline <- show;
+    (** Closes the popups that are still open (quick info, error and warning tooltips), including the
+        ones of the other pages. Returns whether there was any. *)
+    method dismiss_popups () =
+      let dismissed = ref (Quick_info.dismiss ()) in
+      List.iter begin fun (page : Editor_page.page) ->
+        if page#error_manager#has_tooltip then begin
+          page#error_manager#hide_tooltip ();
+          dismissed := true
+        end
+      end pages;
+      !dismissed
 
     method show_whitespace_chars = show_whitespace_chars
     method set_show_whitespace_chars x =
@@ -148,7 +145,7 @@ class editor () =
           notebook#goto_page (notebook#page_num page#coerce);
 
     method get_page :
-      [`ACTIVE | `FILENAME of string | `NUM of int | `VIEW of Text.view] -> Editor_page.page option =
+      [`ACTIVE | `FILENAME of string | `NUM of int | `VIEW of Text.view | `BUFFER of Gtk.text_buffer ] -> Editor_page.page option =
       function
       | `ACTIVE ->
           List.find_opt (fun p ->
@@ -160,6 +157,7 @@ class editor () =
               match p#file with None -> false | Some f -> uncapitalize f#filename = filename) pages
       | `NUM n -> List.find_opt (fun p -> p#get_oid = (notebook#get_nth_page n)#get_oid) pages
       | `VIEW v -> List.find_opt (fun p -> p#view#get_oid = v#get_oid) pages
+      | `BUFFER b -> List.find_opt (fun p -> p#view#buffer#get_oid = Gobject.get_oid b) pages
 
     method dialog_file_open () = Editor_dialog.file_open ~editor:self ()
 
@@ -170,11 +168,11 @@ class editor () =
         self#load_mli page#project mli
       end else if filename ^^^ ".mli" then begin
         let ml = (Filename.chop_extension filename) ^ ".ml" in
-        ignore (self#open_file ~active:true ~scroll_offset:0 ~offset:0 ml)
+        ignore (self#open_file ~active:true ~offset:0 ml)
       end
 
     method private load_mli proj filename =
-      if Sys.file_exists filename then (ignore (self#open_file ~active:true ~scroll_offset:0 ~offset:0 filename))
+      if Sys.file_exists filename then (ignore (self#open_file ~active:true ~offset:0 filename))
       else begin
         ignore (Dialog.confirm
                   ~title:"Create File"
@@ -198,14 +196,14 @@ class editor () =
       Location_history.add location_history
         ~kind ~view:(page#view :> GText.view)
         ~filename:page#get_filename ~offset:iter#offset;
-      Timeout.set tout_delim 1 !set_menu_item_nav_history_sensitive;
+      Gmisclib.Idle.add ~prio:300 !set_menu_item_nav_history_sensitive;
 
     method location_history_goto location =
       let filename = location.Location_history.filename in
       if Sys.file_exists filename then begin
         match self#get_page (`FILENAME filename) with
         | None ->
-            ignore (self#open_file ~active:true ~scroll_offset:0 ~offset:0 filename);
+            ignore (self#open_file ~active:true ~offset:0 filename);
             self#location_history_goto location
         | Some page ->
             let view = (page#view :> Text.view) in
@@ -221,67 +219,66 @@ class editor () =
                   page#buffer#get_iter (`OFFSET offset);
             in
             view#buffer#place_cursor ~where;
-            ignore (view#scroll_lazy where);
+            ignore (view#scroll_aligned where);
             view#misc#grab_focus();
       end
 
     method bookmark_remove ~num =
       self#with_current_page begin fun page ->
-        let old_marker =
-          try (List.find (fun bm -> bm.Oe.bm_num = num) project.Prj.bookmarks).Oe.bm_marker
-          with Not_found -> None
-        in
-        Gaux.may old_marker ~f:(fun old -> Gutter.destroy_markers page#view#gutter [old]);
-        Project.remove_bookmark num project;
-        page#view#draw_gutter();
+        let bm = Bookmark.find Prj.(project.local.bookmarks) num in
+        bm |> Option.iter (fun old -> old.Oe.bm_marker |> Option.iter (fun m -> page#margin_markers#remove [m]));
+        Project.Bookmark.remove project num;
+        page#margin_manager#build()
       end
 
-    method bookmark_create ~num ?where ?(callback : (Gtk.text_mark -> bool) option) () =
+    method bookmark_create ~num ?where () =
       self#with_current_page begin fun page ->
         let filename = page#get_filename in
         let where = match where with Some x -> x | _ -> page#buffer#get_iter `INSERT in
-        let mark = page#buffer#create_mark(* ~name:(Gtk_util.create_mark_name "Editor.bookmark_create")*) where in
-        let old_marker =
-          try (List.find (fun bm -> bm.Oe.bm_num = num) project.Prj.bookmarks).Oe.bm_marker
-          with Not_found -> None
-        in
-        Gaux.may old_marker ~f:(fun old -> Gutter.destroy_markers page#view#gutter [old]);
-        let marker = Gutter.create_marker ~kind:(`Bookmark num) ~mark ?pixbuf:(Bookmark.icon num) ?callback () in
+        let mark = page#buffer#create_mark where in
+        let old_bm = Bookmark.find Prj.(project.local.bookmarks) num in
+        old_bm |> Option.iter (fun old ->
+            old.Oe.bm_marker |> Option.iter (fun old_marker ->
+                GtkText.Mark.get_buffer old_marker.Gutter.mark |> Option.iter (fun buf ->
+                    self#get_page (`BUFFER buf) |> Option.iter (fun old_page ->
+                        old.Oe.bm_marker |> Option.iter (fun m -> old_page#margin_markers#remove [m])))));
+        let icon = Icon_set.bookmark.(if num >= 0 && num <= 9 then num else 0) in
+        let marker = page#margin_markers#add ~kind:(`Bookmark num) ~mark ~icon ~color:"#4da1ff" in
         let bm = Bookmark.create ~num ~filename ~mark ~marker () in
-        Project.set_bookmark bm project;
-        page#view#gutter.Gutter.markers <- marker :: page#view#gutter.Gutter.markers;
-        page#view#draw_gutter();
+        Project.Bookmark.set project bm;
+        page#margin_manager#build();
+        Gmisclib.Idle.add ~prio:300 (fun () -> page#margin_manager#draw());
       end
 
     method bookmark_goto ~num =
       try
-        let bm = List.find (fun bm -> bm.Oe.bm_num = num) project.Prj.bookmarks in
+        let bm = List.find (fun bm -> bm.Oe.bm_num = num) Prj.(project.local.bookmarks) in
         match self#get_page (`FILENAME bm.Oe.bm_filename) with
         | None when Sys.file_exists bm.Oe.bm_filename ->
-            let _ = self#open_file ~active:true ~scroll_offset:0 ~offset:0 bm.Oe.bm_filename in
+            let _ = self#open_file ~active:true ~offset:0 bm.Oe.bm_filename in
             self#bookmark_goto ~num
         | None ->
             Dialog.info ~title:"File does not exist" ~message_type:`INFO
               ~message:(sprintf "File \xC2\xAB%s\xC2\xBB does not exist." bm.Oe.bm_filename) self;
+            Project.Bookmark.remove project num;
+            Bookmark.find Prj.(project.local.bookmarks) num
+            |> Option.iter (fun bm -> bm.Oe.bm_marker |> Option.iter (fun m -> Gutter.destroy_markers [m]));
             self#bookmark_remove ~num
         | Some page ->
-            if not (page#view#misc#get_flag `REALIZED) then (self#goto_view page#view);
+            self#goto_view (page#view :> Text.view);
             Gmisclib.Idle.add ~prio:300 begin fun () ->
-              ignore (Bookmark.apply bm begin function
-                | `OFFSET _ ->
-                    let _ = Bookmark.offset_to_mark (page#buffer :> GText.buffer) bm in
-                    self#bookmark_goto ~num;
-                    -1
-                | `ITER it ->
-                    let where = new GText.iter it in
-                    page#view#scroll_lazy where;
-                    page#buffer#place_cursor ~where;
-                    page#view#misc#grab_focus();
-                    -1
-                end)
+              Bookmark.map bm begin function
+              | `OFFSET _ ->
+                  let _ = Bookmark.offset_to_mark (page#buffer :> GText.buffer) bm in
+                  self#bookmark_goto ~num;
+              | `ITER it ->
+                  let where = new GText.iter it in
+                  page#buffer#place_cursor ~where;
+                  page#view#misc#grab_focus();
+                  page#view#scroll_aligned where;
+              end;
             end;
-            if page#view#misc#get_flag `REALIZED then (Gmisclib.Idle.add (*~prio:300*) (fun () -> self#goto_view page#view));
-            Gmisclib.Idle.add ~prio:300 (fun () -> Project.save_local_status project);
+            Gmisclib.Idle.add ~prio:300 (fun () -> Project.save_local_status ~editor:self project);
       with Not_found -> ()
 
     method scroll_to_definition ~page ~iter =
@@ -315,16 +312,17 @@ class editor () =
           let start = buffer#get_iter (`LINE line) in
           let old = page#view#options#mark_occurrences in
           page#view#options#set_mark_occurrences (false, false, "");
-          page#ocaml_view#scroll_lazy start;
+          page#ocaml_view#scroll_aligned start;
           page#buffer#place_cursor ~where:(buffer#get_iter (`LINECHAR (line, col)));
           page#view#options#set_mark_occurrences old;
-          self#goto_view page#view;
+          self#goto_view (page#view :> Text.view);
           switch_page#call page;
-          let iter = buffer#get_iter `INSERT in
-          self#location_history_add ~page ~iter ~kind:(`BROWSE : Location_history.kind) ();
-          Gmisclib.Idle.add page#view#misc#grab_focus
+          Gmisclib.Idle.add (fun () ->
+              let iter = buffer#get_iter `INSERT in
+              self#location_history_add ~page ~iter ~kind:(`BROWSE : Location_history.kind) ();
+              page#view#misc#grab_focus())
       | _ ->
-          ignore (self#open_file ~active:false ~scroll_offset:0 ~offset:0 filename);
+          ignore (self#open_file ~active:false ~offset:0 filename);
           self#goto_location filename line col
 
     method dialog_file_select () = Editor_dialog.file_select ~editor:self ()
@@ -337,6 +335,16 @@ class editor () =
         | _ -> 0.
       in
       let pgs = match page with None -> pages | Some p -> [p] in
+      let setup label button align pos =
+        let tbox = GPack.hbox () in
+        if label#misc#parent <> None then (label#misc#reparent tbox#coerce) else (tbox#add label#coerce);
+        if button#misc#parent <> None then (button#misc#reparent tbox#coerce) else (tbox#pack button#coerce);
+        List.iter (fun child -> child#destroy()) align#children;
+        align#add tbox#coerce;
+        label#set_xalign 0.0;
+        label#set_yalign 0.5;
+        tbox
+      in
       List.iter begin fun page ->
         let filename = page#get_filename in
         let (align : GBin.alignment), (button : GButton.button), (label : GMisc.label) = page#tab_widget in
@@ -361,18 +369,11 @@ class editor () =
               label#set_xalign 0.5;
               label#set_yalign 1.0;
               tbox
-          | _ ->
-              let tbox = GPack.hbox () in
-              if button#misc#parent <> None then (button#misc#reparent tbox#coerce) else (tbox#pack button#coerce);
-              if label#misc#parent <> None then (label#misc#reparent tbox#coerce) else (tbox#pack label#coerce);
-              List.iter (fun child -> child#destroy()) align#children;
-              align#add tbox#coerce;
-              label#set_xalign 0.0;
-              label#set_yalign 0.5;
-              tbox
+          | pos ->
+              setup label button align pos
         in
         tbox#set_child_packing ~expand:false ~fill:false button#coerce;
-        tbox#set_child_packing ~expand:false ~fill:false label#coerce;
+        tbox#set_child_packing ~expand:true ~fill:true label#coerce;
       end pgs;
 
     val tags_to_toggle = 3 (* to match: ?(label=...) 3 *)
@@ -415,48 +416,41 @@ class editor () =
         let buffer = page#buffer in
         let gtext_buffer = buffer#as_gtext_buffer in
         let view = page#view in
-        let ocaml_view = page#ocaml_view in
-        let cb_tout_fast () =
+        let colorize_callback () =
           if buffer#lexical_enabled then begin
             let iter = buffer#get_iter `INSERT in
             self#colorize_within_nearest_tag_bounds gtext_buffer iter;
           end;
-          view#draw_gutter ();
+          (*view#build_gutter ();*)
         in
         let callback iter _ =
           Gmisclib.Idle.add ~prio:100 (fun () -> view#draw_current_line_background ~force:true (buffer#get_iter `INSERT));
-          Timeout.set tout_fast 0 cb_tout_fast;
-          Timeout.set tout_delim 0 (self#cb_tout_delim page);
+          Debouncer.schedule debouncer_colorize colorize_callback;
           self#location_history_add ~page ~iter ~kind:`EDIT ();
         in
         buffer#add_signal_handler (buffer#connect#insert_text ~callback);
         buffer#add_signal_handler (buffer#connect#after#delete_range ~callback:(fun ~start ~stop -> callback start stop));
         (* Mark Set *)
         let lab_sel_lines, lab_sel_chars = page#status_pos_sel in
+        let option_occurrences, option_under_cursor, _ = view#options#mark_occurrences in
         buffer#add_signal_handler (buffer#connect#after#mark_set ~callback:begin fun _ mark ->
-            let mark_occurrences, under_cursor, _ = view#options#mark_occurrences in
-            let is_insert = match GtkText.Mark.get_name mark with Some "insert" -> true | _ -> false in
-            if mark_occurrences && under_cursor then begin
-              Timeout.set tout_fast 1 page#view#mark_occurrences_manager#mark_words;
-              Timeout.set tout_delim 2 page#view#mark_occurrences_manager#mark_refs;
-            end;
+            let is_insert_mark = match GtkText.Mark.get_name mark with Some "insert" -> true | _ -> false in
             if buffer#has_selection then begin
               let start, stop = buffer#selection_bounds in
               let nlines = stop#line - start#line in
               let nchars = stop#offset - start#offset in
               lab_sel_lines#set_text (string_of_int nlines);
               lab_sel_chars#set_text (string_of_int nchars);
-              if is_insert && mark_occurrences && not under_cursor then begin
-                Timeout.set tout_fast 1 page#view#mark_occurrences_manager#mark_words;
-                Timeout.set tout_delim 2 page#view#mark_occurrences_manager#mark_refs;
-              end
             end else begin
-              if mark_occurrences && not under_cursor then
-                page#view#mark_occurrences_manager#clear();
               lab_sel_lines#set_text "0";
               lab_sel_chars#set_text "0";
             end;
-            if is_insert then Timeout.set tout_delim 0 (self#cb_tout_delim page)
+            if is_insert_mark then begin
+              if option_occurrences then
+                Debouncer.schedule debouncer_mark_words begin fun () ->
+                  page#mark_occurrences_manager#mark();
+                end;
+            end
           end);
         (* Paste clipboard *)
         ignore (page#view#connect#paste_clipboard ~callback:page#paste);
@@ -468,15 +462,14 @@ class editor () =
 
     method private create_tab_menu page ev =
       let menu = GMenu.menu () in
+      GtkMenu.Menu.attach_to_widget menu#as_menu page#as_widget;
       let filename = page#get_filename in
       let basename = Filename.basename filename in
-      let item = GMenu.image_menu_item ~label:(sprintf "Close \xC2\xAB%s\xC2\xBB" basename) ~packing:menu#add () in
-      item#set_image (Icons.create (??? Icons.close_16))#coerce;
+      let item = Image_menu.item ~label:(sprintf "Close \xC2\xAB%s\xC2\xBB" basename) ~packing:menu#add () in
       ignore (item#connect#activate ~callback:(fun () -> ignore (self#dialog_confirm_close page)));
-      let item = GMenu.image_menu_item ~label:(sprintf "Close All Except \xC2\xAB%s\xC2\xBB" basename) ~packing:menu#add () in
+      let item = Image_menu.item ~label:(sprintf "Close All Except \xC2\xAB%s\xC2\xBB" basename) ~packing:menu#add () in
       ignore (item#connect#activate ~callback:(fun () -> self#close_all ~except:page ()));
-      let item = GMenu.image_menu_item ~label:(sprintf "Revert \xC2\xAB%s\xC2\xBB" basename) ~packing:menu#add () in
-      item#set_image (GMisc.image ~pixbuf:(??? Icons.revert_to_saved_16) (*~stock:`REVERT_TO_SAVED*) ~icon_size:`MENU ())#coerce;
+      let item = Image_menu.item ~label:(sprintf "Revert \xC2\xAB%s\xC2\xBB" basename) ~packing:menu#add () in
       ignore (item#connect#activate ~callback:(fun () -> self#revert page));
       let _ = GMenu.separator_item ~packing:menu#add () in
       let item = GMenu.menu_item ~label:"Copy Full Path" ~packing:menu#add () in
@@ -494,7 +487,7 @@ class editor () =
           Option.iter (fun cmd -> ignore (Thread.create (fun () -> ignore (Sys.command cmd)) ())) cmd
         end);
       let _ = GMenu.separator_item ~packing:menu#add () in
-      let item = GMenu.image_menu_item ~label:"Switch to Implementation/Interface" ~packing:menu#add () in
+      let item = Image_menu.item ~label:"Switch to Implementation/Interface" ~packing:menu#add () in
       ignore (item#connect#activate ~callback:(fun () -> self#switch_mli_ml page));
       item#misc#set_sensitive (Menu_file.get_file_switch_sensitive page);
       self#with_current_page begin fun page ->
@@ -502,144 +495,167 @@ class editor () =
         ignore (switch_viewer#connect#activate ~callback:page#button_dep_graph#clicked);
         switch_viewer#misc#set_sensitive (Menu_view.get_switch_view_sensitive self#project page)
       end;
-      let item = GMenu.image_menu_item
-          ~image:(GMisc.image ~pixbuf:(??? Icons.history) ())#coerce
+      let item = Image_menu.item
+
           ~label:"Revision History" ~packing:menu#add ()
       in
       ignore (item#connect#activate ~callback:(fun () -> self#with_current_page (fun page -> page#show_revision_history ())));
       let _ = GMenu.separator_item ~packing:menu#add () in
-      let item = GMenu.image_menu_item ~label:"Save As..." ~packing:menu#add () in
-      item#set_image (GMisc.image ~pixbuf:(??? Icons.save_as_16) (*~stock:`SAVE_AS*) ~icon_size:`MENU ())#coerce;
+      let item = Image_menu.item ~label:"Save As..." ~packing:menu#add () in
       ignore (item#connect#activate ~callback:(fun () -> self#dialog_save_as page));
-      let item = GMenu.image_menu_item ~label:(sprintf "Rename \xC2\xAB%s\xC2\xBB" basename) ~packing:menu#add () in
+      let item = Image_menu.item ~label:(sprintf "Rename \xC2\xAB%s\xC2\xBB" basename) ~packing:menu#add () in
       ignore (item#connect#activate ~callback:(fun () -> self#dialog_rename page));
       Gaux.may page#file ~f:(fun file -> item#misc#set_sensitive file#is_writeable);
-      let item = GMenu.image_menu_item ~label:(sprintf "Delete \xC2\xAB%s\xC2\xBB" basename) ~packing:menu#add () in
-      item#set_image (Icons.create (??? Icons.close_window))#coerce;
+      let item = Image_menu.item ~label:(sprintf "Delete \xC2\xAB%s\xC2\xBB" basename) ~packing:menu#add () in
       ignore (item#connect#activate ~callback:self#dialog_delete_current);
       Gaux.may page#file ~f:(fun file -> item#misc#set_sensitive file#is_writeable);
       let _ = GMenu.separator_item ~packing:menu#add () in
-      let item = GMenu.image_menu_item ~label:(sprintf "Compile \xC2\xAB%s\xC2\xBB" basename) ~packing:menu#add () in
-      item#set_image (GMisc.image ~pixbuf:(??? Icons.compile_file_16) ())#coerce;
+      let item = Image_menu.item ~label:(sprintf "Compile \xC2\xAB%s\xC2\xBB" basename) ~packing:menu#add () in
       ignore (item#connect#activate ~callback:(fun () -> page#compile_buffer ?join:None ()));
       item#misc#set_sensitive (Menu_file.get_file_switch_sensitive page);
       menu#popup ~time:(GdkEvent.Button.time ev) ~button:3;
       Gdk.Window.set_cursor menu#misc#window (Gdk.Cursor.create `ARROW);
 
     method private callback_query_tooltip (page : Editor_page.page) ~x ~y ~kbd _ =
-      if x > page#view#gutter.Gutter.size && y > 10 && y < (Gdk.Rectangle.height page#view#visible_rect) - 10 then begin
+      if x > (page#margin_manager#get_gutter_size()) && y > 10 && y < (Gdk.Rectangle.height page#view#visible_rect) - 10
+      then begin
         let f () =
           let location = page#view#window_to_buffer_coords ~tag:`WIDGET ~x ~y in
           page#tooltip location;
         in
         if (*true ||*) preferences#get.editor_annot_type_tooltips_delay = 1 then begin
-          Timeout.set tout_delim 0 (GtkThread.async f);
+          Gmisclib.Idle.add ~prio:200 f;
         end else (f());
-      end else (page#error_indication#hide_tooltip ~force:false ());
+      end (*else (page#error_manager#hide_tooltip ~force:false ())*);
       false;
 
-    method open_file ~active ~scroll_offset ~offset ?remote filename =
+    method private select_page (page : Editor_page.page) =
+      notebook#goto_page (notebook#page_num page#coerce)
+
+    method private reopen_cached_page ~active filename (page : Editor_page.page) =
+      pages_cache <- List.remove_assoc filename pages_cache;
+      pages <- page :: pages;
+      page#misc#show_all ();
+      if active then self#select_page page;
+      add_page#call page;
+      page
+
+    method private connect_page_signals (page : Editor_page.page) image =
+      page#view#misc#connect#query_tooltip ~callback:(self#callback_query_tooltip page) |> ignore;
+      page#buffer#connect#modified_changed ~callback:begin fun () ->
+        let modified = page#buffer#modified in
+        let label, tooltip =
+          if modified
+          then (sprintf "<span face='OCamlEditor'>%s</span>" Icon_set.file_status_modified, "Modified")
+          else ("    ", "")
+        in
+        page#status_modified_icon#set_label label;
+        page#status_modified_icon#misc#set_tooltip_text tooltip;
+        let active = Option.exists (fun p -> p#get_oid = page#get_oid) (self#get_page `ACTIVE) in
+        image#set_label (Gtk_util.tab_close_icon ~modified ~active ());
+        modified_changed#call ()
+      end |> ignore;
+      let undo = page#buffer#undo in
+      undo#connect#after#redo ~callback:(fun ~name:_ -> changed#call ()) |> ignore;
+      undo#connect#after#undo ~callback:(fun ~name:_ -> changed#call ()) |> ignore;
+      undo#connect#can_redo_changed ~callback:(fun _ -> changed#call ()) |> ignore;
+      undo#connect#can_undo_changed ~callback:(fun _ -> changed#call ()) |> ignore;
+      page#buffer#connect#after#changed ~callback:changed#call |> ignore
+
+    method private make_tab (page : Editor_page.page) image filename =
+      let is_in_src_path = project.Prj.in_source_path filename <> None in
+      let ebox = GBin.event_box () in
+      ebox#misc#set_property "visible-window" (`BOOL (not is_in_src_path));
+      let button_close = GButton.button ~relief:`NONE () in
+      let show_resting () =
+        let active = Option.exists (fun p -> p#get_oid = page#get_oid) (self#get_page `ACTIVE) in
+        let modified = page#buffer#modified in
+        image#set_label (Gtk_util.tab_close_icon ~modified ~active ())
+        (*image#set_label
+          (if is_active () || modified
+           then Gtk_util.tab_close_icon ~modified ()
+           else "")*)
+      in
+      let show_hover hover = image#set_label (Gtk_util.tab_close_icon ~hover ()) in
+      let connect signal f = signal ~callback:(fun _ -> f (); false) |> ignore in
+      connect button_close#event#connect#enter_notify (fun () -> show_hover true);
+      connect button_close#event#connect#leave_notify show_resting;
+      connect ebox#event#connect#enter_notify (fun () -> show_hover false);
+      connect ebox#event#connect#leave_notify show_resting;
+      notebook#connect#after#switch_page ~callback:(fun _ -> show_resting ()) |> ignore;
+      show_resting ();
+      ebox#event#connect#button_release ~callback:begin fun ev ->
+        if GdkEvent.Button.button ev = 3 then begin
+          self#select_page page;
+          self#create_tab_menu page ev;
+          true
+        end else false
+      end |> ignore;
+      (* Tab close button *)
+      let align = GBin.alignment ~padding:(0, 0, 0, 0) ~border_width:0 ~packing:ebox#add () in
+      button_close#set_image image#coerce;
+      button_close#connect#clicked ~callback:(fun () -> ignore (self#dialog_confirm_close page)) |> ignore;
+      let lab =
+        GMisc.label ~markup:(Editor_page.markup_label filename) ~xalign:0.0 ~yalign:1.0 ~xpad:0 (*~width:150 ~ellipsize:`MIDDLE*) ()
+      in
+      lab#set_tooltip_text filename;
+      if not is_in_src_path then begin
+        ebox#misc#modify_bg [`NORMAL, Oe_config.editor_tab_color_alt_normal; `ACTIVE, Oe_config.editor_tab_color_alt_active];
+        lab#misc#modify_fg [`NORMAL, `NAME "#ffffff"; `ACTIVE, `NAME "#000000"];
+      end;
+      page#set_tab_widget (align, button_close, lab);
+      ebox#coerce
+
+    method private create_page ~active ~offset ?remote filename =
+      let file = Editor_file.create ?remote filename in
+      let page = new Editor_page.page ~file ~project ~offset ~editor:self () in
+      page#connect#file_changed ~callback:(fun _ -> switch_page#call page) |> ignore;
+      let image = Gtk_util.label_icon ~width:14 ~height:14 ~font_size:"medium" "" in
+      self#connect_page_signals page image;
+      let tab_label = self#make_tab page image filename in
+      (* Append tab *)
+      ignore (notebook#append_page ~tab_label page#coerce);
+      notebook#set_tab_reorderable page#coerce true;
+      self#set_tab_pos ~page Preferences.preferences#get.tab_pos;
+      pages <- page :: pages;
+      if active then begin
+        self#load_page page;
+        self#select_page page;
+        switch_page#call page
+      end;
+      add_page#call page;
+      (* Don't save the editor state here because it's impossible to determine whether
+         the page was added directly from a user action or whether the browser is opening
+         project pages by reading them from the editor state saved in a file.
+         Conversely, the editor state would be saved again to a file, but with incorrect
+         values based on an incomplete page load.
+         This means that in the event of a crash, when the browser reopens, the pages
+         the user manually opened won't be in the editor.
+         Acceptable for now. *)
+      (*Project.save_local_status ~editor:self project;*)
+      page
+
+    method open_file ~active ~offset ?remote filename =
       try
         let page =
-          try
-            let page = List.find (fun p -> p#get_filename = filename) pages in
-            notebook#goto_page (notebook#page_num page#coerce);
-            page
-          with Not_found -> begin
-              begin
-                try
-                  let page = List.assoc filename pages_cache in
-                  pages_cache <- List.remove_assoc filename pages_cache;
-                  pages <- page :: pages;
-                  page#misc#show_all();
-                  if active then (notebook#goto_page (notebook#page_num page#coerce));
-                  add_page#call page;
-                  page
-                with Not_found -> begin
-                    let file = Editor_file.create ?remote filename in
-                    let page = new Editor_page.page ~file ~project ~scroll_offset ~offset ~editor:self () in
-                    ignore (page#connect#file_changed ~callback:(fun _ -> switch_page#call page));
-                    (* Outline *)
-                    page#set_outline (new Outline.model ~buffer:page#buffer () :> Oe.outline);
-                    (* Tab Label with close button *)
-                    let button_close = GButton.button ~relief:`NONE () in
-                    let image = Icons.create (??? Icons.button_close) in
-                    ignore (button_close#event#connect#enter_notify ~callback:begin fun _ ->
-                        image#set_pixbuf (if page#buffer#modified then (??? Icons.button_close_hi_b) else (??? Icons.button_close_hi));
-                        false
-                      end);
-                    ignore (button_close#event#connect#leave_notify ~callback:begin fun _ ->
-                        image#set_pixbuf (if page#buffer#modified then (??? Icons.button_close_b) else (??? Icons.button_close));
-                        false
-                      end);
-                    ignore (page#view#misc#connect#query_tooltip ~callback:(self#callback_query_tooltip page));
-                    ignore (page#buffer#connect#modified_changed ~callback:begin fun () ->
-                        if page#buffer#modified then begin
-                          page#status_modified_icon#set_label "\u{f0c7}\u{2005}";
-                          page#status_modified_icon#misc#set_tooltip_text "Modified";
-                          image#set_pixbuf (??? Icons.button_close_b)
-                        end else begin
-                          page#status_modified_icon#set_label "    ";
-                          page#status_modified_icon#misc#set_tooltip_text "";
-                          image#set_pixbuf (??? Icons.button_close)
-                        end;
-                        modified_changed#call();
-                      end);
-                    (* Annot type tooltips *)
-                    page#view#misc#set_has_tooltip true;
-                    ignore (page#buffer#undo#connect#after#redo ~callback:(fun ~name -> changed#call()));
-                    ignore (page#buffer#undo#connect#after#undo ~callback:(fun ~name -> changed#call()));
-                    ignore (page#buffer#undo#connect#can_redo_changed ~callback:(fun _ -> changed#call()));
-                    ignore (page#buffer#undo#connect#can_undo_changed ~callback:(fun _ -> changed#call()));
-                    ignore (page#buffer#connect#after#changed ~callback:changed#call);
-                    (* Tab menu *)
-                    let is_in_src_path = project.Prj.in_source_path filename <> None in
-                    let ebox = GBin.event_box () in
-                    ebox#misc#set_property "visible-window" (`BOOL (not is_in_src_path));
-                    ignore (ebox#event#connect#button_release ~callback:begin fun ev ->
-                        if GdkEvent.Button.button ev = 3 then begin
-                          notebook#goto_page (notebook#page_num page#coerce);
-                          self#create_tab_menu page ev;
-                          true
-                        end else false
-                      end);
-                    (* Tab close button *)
-                    let align = GBin.alignment ~packing:ebox#add () in
-                    button_close#set_image image#coerce;
-                    ignore (button_close#connect#clicked ~callback:(fun () -> ignore (self#dialog_confirm_close page)));
-                    let markup = Editor_page.markup_label filename in
-                    let lab = GMisc.label ~markup ~xalign:0.0 ~yalign:1.0 ~xpad:0 () in
-                    if not is_in_src_path then begin
-                      ebox#misc#modify_bg [`NORMAL, Oe_config.editor_tab_color_alt_normal; `ACTIVE, Oe_config.editor_tab_color_alt_active];
-                      lab#misc#modify_fg [`NORMAL, `NAME "#ffffff"; `ACTIVE, `NAME "#000000"];
-                    end;
-                    page#set_tab_widget (align, button_close, lab);
-                    (* Append tab *)
-                    let _ = notebook#append_page ~tab_label:ebox#coerce page#coerce in
-                    notebook#set_tab_reorderable page#coerce true;
-                    self#set_tab_pos ~page Preferences.preferences#get.tab_pos;
-                    if active then begin
-                      self#load_page page;
-                      notebook#goto_page (notebook#page_num page#coerce);
-                      switch_page#call page;
-                    end;
-                    pages <- page :: pages;
-                    add_page#call page;
-                    page
-                  end
-              end;
-            end
+          match List.find_opt (fun p -> p#get_filename = filename) pages with
+          | Some page ->
+              self#select_page page;
+              page
+          | None ->
+              match List.assoc_opt filename pages_cache with
+              | Some page -> self#reopen_cached_page ~active filename page
+              | None -> self#create_page ~active ~offset ?remote filename
         in
         Some page
-      with e -> begin
-          Dialog.display_exn ~title:"Error while opening file" ~parent:self e;
-          None
-        end
+      with e ->
+        Dialog.display_exn ~title:"Error while opening file" ~parent:self e;
+        None
 
     method revert (page : Editor_page.page) = Gaux.may page#file ~f:begin fun _ ->
         if page#buffer#modified then ignore (Dialog.confirm
                                                ~title:"Revert File"
-                                               ~image:(GMisc.image ~pixbuf:(??? Icons.revert_to_saved_16) (*~stock:`REVERT_TO_SAVED*) ~icon_size:`DIALOG ())#coerce
+                                               ~image:(Gtk_util.label_icon Icon_set.revert_to_saved)#coerce
                                                ~message:("File\n\""^page#get_filename^"\"\nmodified, revert?")
                                                ~yes:("Revert", fun () -> page#revert())
                                                ~no:("Do Not Revert", ignore) page)
@@ -684,7 +700,6 @@ class editor () =
                 ~message:("Delete file\n\n"^page#get_title^"?")
                 ~message_type:`INFO
                 ~position:`CENTER
-                ~allow_grow:false
                 ~destroy_with_parent:false
                 ~modal:true
                 ~buttons:GWindow.Buttons.yes_no () in
@@ -709,18 +724,17 @@ class editor () =
         | Some page -> fun p -> p = page
       in
       let modified, close = List.partition (fun p -> p#buffer#modified && (not (except p))) pages in
-      List.iter (fun p -> if not (except p) then (GtkThread2.sync self#close p)) close;
+      List.iter (fun p -> if not (except p) then (GtkThread.sync self#close p)) close;
       if modified <> [] then begin
         let pages = List.rev_map (fun p -> true, p) modified in
         self#dialog_save_modified ~close:true ~callback:ignore pages
       end;
 
     method close page =
-      Project.save_local_status page#project;
       if page#buffer#modified then (page#revert());
       page#buffer#set_modified false;
-      remove_page#call page;
       pages <- List.filter ((<>) page) pages;
+      remove_page#call page;
       (* Location history and autosave *)
       begin
         match page#file with
@@ -728,6 +742,7 @@ class editor () =
         | Some file ->
             pages_cache <- (file#filename, page) :: pages_cache;
             page#misc#hide();
+            page#update_statusbar();
             (* File history *)
             File_history.add file_history file#filename;
             file_history_changed#call file_history;
@@ -755,21 +770,18 @@ class editor () =
         end
       end
 
-    method i_search ?(full_find : (Gdk.Tags.modifier list * Gdk.keysym * (unit -> unit)) option) () =
-      self#with_current_page begin fun page ->
-        incremental_search#i_search ?full_find ~view:(page#view :> Text.view) ~project:self#project ()
-      end
+    method i_search () =
+      match self#get_page `ACTIVE with
+      | Some page ->
+          Some (incremental_search#i_search ~view:(page#view :> Text.view) ~project:self#project ())
+      | _ -> None
 
     method location_history_is_empty () =
       (List.length (Location_history.get_history_backward self#location_history) = 0),
       (List.length (Location_history.get_history_forward self#location_history) = 0),
       ((Location_history.last_edit_location self#location_history) = None)
 
-    method private cb_tout_delim page () =
-      page#view#matching_delim ();
-      page#error_indication#hide_tooltip();
-
-    val signals = new signals hpaned#as_widget ~add_page ~switch_page ~remove_page ~changed ~modified_changed
+    val signals = new signals notebook#as_widget ~add_page ~switch_page ~remove_page ~changed ~modified_changed
       ~file_history_changed ~outline_visibility_changed ~file_saved ~notification
     method connect = signals
     method disconnect = signals#disconnect
@@ -780,11 +792,11 @@ class editor () =
       let create_timeout_autocomp () =
         match !id_timeout_autocomp with
         | None ->
-            id_timeout_autocomp := Some (GMain.Timeout.add ~ms:500 ~callback:begin fun () ->
+            id_timeout_autocomp := Some (Gmisclib.Timeout.add __FUNCTION__ ~ms:500 ~callback:begin fun () ->
                 if project.Prj.autocomp_enabled then begin
                   try
                     self#with_current_page begin fun page ->
-                      if page#view#misc#get_flag `HAS_FOCUS && page#buffer#is_changed_after_last_autocomp then begin
+                      if page#view#has_focus && page#buffer#is_changed_after_last_autocomp then begin
                         if Unix.gettimeofday() -. page#buffer#last_edit_time > project.Prj.autocomp_delay (*/. 2.*)
                         then (page#compile_buffer ?join:None ())
                       end
@@ -801,7 +813,7 @@ class editor () =
         match !id_timeout_autosave with
         | None ->
             if Oe_config.autosave_enabled then begin
-              id_timeout_autosave := Some (GMain.Timeout.add ~ms:Autosave.interval ~callback:begin fun () ->
+              id_timeout_autosave := Some (Gmisclib.Timeout.add __FUNCTION__ ~ms:Autosave.interval ~callback:begin fun () ->
                   (*Prf.crono Prf.prf_autosave*) (List.iter begin fun page ->
                   if page#is_changed_after_last_autosave then begin
                     let filename = page#get_filename in
@@ -821,13 +833,13 @@ class editor () =
       let create_timeout_delim () =
         match !id_timeout_delim with
         | None ->
-            id_timeout_delim := Some (GMain.Timeout.add ~ms:1500 ~callback:begin fun () ->
+            id_timeout_delim := Some (Gmisclib.Timeout.add __FUNCTION__ ~ms:1500 ~callback:begin fun () ->
                 self#with_current_page begin fun page ->
-                  if page#view#misc#get_flag `HAS_FOCUS then begin
+                  if page#view#has_focus then begin
                     let offset = (page#buffer#get_iter `INSERT)#offset in
                     if not page#buffer#has_selection && offset <> !last_cursor_offset then begin
                       page#view#matching_delim ();
-                      last_cursor_offset := (page#buffer#get_iter `INSERT)#offset
+                      last_cursor_offset := offset
                     end;
                   end;
                 end;
@@ -845,9 +857,9 @@ class editor () =
             false
           end |> ignore;
           w#event#connect#focus_out ~callback:begin fun _ ->
-            Gaux.may !id_timeout_autocomp ~f:GMain.Timeout.remove;
-            Gaux.may !id_timeout_autosave ~f:GMain.Timeout.remove;
-            Gaux.may !id_timeout_delim ~f:GMain.Timeout.remove;
+            Gaux.may !id_timeout_autocomp ~f:Gmisclib.Timeout.remove;
+            Gaux.may !id_timeout_autosave ~f:Gmisclib.Timeout.remove;
+            Gaux.may !id_timeout_delim ~f:Gmisclib.Timeout.remove;
             id_timeout_autocomp := None;
             id_timeout_autosave := None;
             id_timeout_delim := None;
@@ -856,8 +868,6 @@ class editor () =
         end;
       end |> ignore;
 
-    method show_doc_at_cursor () = ()
-
     initializer
       File_history.read file_history;
       (*  *)
@@ -865,30 +875,26 @@ class editor () =
       (*  *)
       code_folding_enabled#set Preferences.preferences#get.editor_code_folding_enabled;
       (*  *)
-      ignore (show_global_gutter#connect#changed ~callback:begin fun enabled ->
-          List.iter (fun p -> if enabled then p#global_gutter#misc#show()
-                      else p#global_gutter#misc#hide()) (pages @ (snd (List.split pages_cache)))
-        end);
+      (*show_global_gutter#connect#changed ~callback:begin fun enabled ->
+        List.iter begin fun p ->
+        if enabled then p#global_gutter#misc#show()
+        else p#global_gutter#misc#hide()
+        end (pages @ (snd (List.split pages_cache)))
+        end |> ignore;*)
       show_global_gutter#set Preferences.preferences#get.editor_show_global_gutter;
       (*  *)
       self#add_timeouts();
-      ignore (Timeout.start tout_delim);
-      ignore (Timeout.start tout_fast);
       (* Switch page: update the statusbar and remove annot tag *)
-      ignore (notebook#connect#after#switch_page ~callback:begin fun _ ->
-          (* Current page *)
-          self#with_current_page begin fun page ->
-            if not page#load_complete && not history_switch_page_locked then (self#load_page page);
-            page#update_statusbar();
-            page#view#draw_current_line_background (page#buffer#get_iter `INSERT);
-            if not history_switch_page_locked then (switch_page#call page);
-          end;
-        end);
-      ignore (self#connect#switch_page ~callback:begin fun _ ->
-          self#with_current_page begin fun page ->
-            ()
-          end
-        end);
+      notebook#connect#after#switch_page ~callback:begin fun _ ->
+        (* Current page *)
+        self#with_current_page begin fun page ->
+          if not page#load_complete && not history_switch_page_locked then (self#load_page page);
+          page#update_statusbar();
+          page#view#draw_current_line_background (page#buffer#get_iter `INSERT);
+          Gmisclib.Idle.add page#view#misc#grab_focus;
+          if not history_switch_page_locked then (switch_page#call page);
+        end;
+      end |> ignore;
       (* Record last active page *)
       let rec get_history project =
         match List.assoc_opt project.Prj.name history_switch_page with
@@ -909,51 +915,52 @@ class editor () =
           end;
         end);
       (* Remove Page: editor goes to the last active page *)
-      ignore (self#connect#remove_page ~callback:begin fun removed ->
-          match self#get_page `ACTIVE with
-          | Some cur when not history_switch_page_locked && cur#get_oid = removed#get_oid ->
-              let rec find_page () =
-                let history = get_history project in
-                match history with
-                | last :: tl ->
+      self#connect#remove_page ~callback:begin fun removed ->
+        (*Project.save_local_status ~editor:self project;*)
+        match self#get_page `ACTIVE with
+        | Some cur when not history_switch_page_locked && cur#get_oid = removed#get_oid ->
+            let rec find_page () =
+              let history = get_history project in
+              match history with
+              | last :: tl ->
+                  begin
+                    let finally () = replace_history project tl in
                     begin
-                      let finally () = replace_history project tl in
-                      begin
-                        match List.find_opt (fun p -> p#misc#get_oid = last#misc#get_oid) pages with
-                        | None -> finally(); find_page()
-                        | _ ->
-                            notebook#goto_page (notebook#page_num last);
-                            finally()
-                      end;
+                      match List.find_opt (fun p -> p#misc#get_oid = last#misc#get_oid) pages with
+                      | None -> finally(); find_page()
+                      | _ ->
+                          notebook#goto_page (notebook#page_num last);
+                          finally()
                     end;
-                | _ -> ()
-              in
-              find_page()
-          | _ -> ()
-        end);
+                  end;
+              | _ -> ()
+            in
+            find_page()
+        | _ -> ()
+      end |> ignore;
       (* Replace marks with offsets in location history *)
-      ignore (self#connect#remove_page ~callback:begin fun page ->
-          Location_history.iter location_history ~f:begin function
-          | loc when loc.Location_history.filename = page#get_filename ->
-              if not page#buffer#modified (* i.e. saved *) then begin
-                match loc.Location_history.mark with
-                | Some mark when (not (GtkText.Mark.get_deleted mark)) ->
-                    let iter = page#buffer#get_iter_at_mark (`MARK mark) in
-                    loc.Location_history.offset <- iter#offset;
-                    loc.Location_history.mark <- None;
-                | Some _ -> loc.Location_history.mark <- None;
-                | _ -> ()
-              end else begin
-                (* If the buffer is not saved, location is unmeaningful; it only
-                   records the file name. *)
-                loc.Location_history.mark <- None;
-                loc.Location_history.offset <- 0;
-              end
-          | _ -> ()
-          end
-        end);
+      self#connect#remove_page ~callback:begin fun page ->
+        Location_history.iter location_history ~f:begin function
+        | loc when loc.Location_history.filename = page#get_filename ->
+            if not page#buffer#modified (* i.e. saved *) then begin
+              match loc.Location_history.mark with
+              | Some mark when (not (GtkText.Mark.get_deleted mark)) ->
+                  let iter = page#buffer#get_iter_at_mark (`MARK mark) in
+                  loc.Location_history.offset <- iter#offset;
+                  loc.Location_history.mark <- None;
+              | Some _ -> loc.Location_history.mark <- None;
+              | _ -> ()
+            end else begin
+              (* If the buffer is not saved, location is unmeaningful; it only
+                 records the file name. *)
+              loc.Location_history.mark <- None;
+              loc.Location_history.offset <- 0;
+            end
+        | _ -> ()
+        end;
+      end |> ignore;
       Margin_fold.init_editor self;
-      Global_diff.init_editor self
+      Diff.init_editor self;
   end
 
 (** Signals *)
@@ -986,4 +993,15 @@ and signals hpaned ~add_page ~switch_page ~remove_page ~changed ~modified_change
     method file_saved = file_saved#connect ~after
     method notification = notification#connect ~after
   end
+
+
+
+
+
+
+
+
+
+
+
 

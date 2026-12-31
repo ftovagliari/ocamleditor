@@ -38,11 +38,10 @@ class view ~target_list ~editor ~project ~page ?packing () =
   let renderer = GTree.cell_renderer_text [] in
   let renderer_bool = GTree.cell_renderer_toggle [`ACTIVATABLE true] in
   let vc = GTree.view_column ~renderer:(renderer, ["markup", col_name]) ~title:"Name" () in
-  let _ = vc#set_min_width 220 in
-  let _ = vc#set_max_width 220 in
   let vc_default = GTree.view_column ~renderer:(renderer_bool, ["active", col_default]) ~title:"Default" () in
   let sw = GBin.scrolled_window ~shadow_type:`IN ~hpolicy:`AUTOMATIC ~vpolicy:`AUTOMATIC ~packing:vbox#add () in
-  let view = GTree.view ~rules_hint:(Oe_config.targetlist_alternating_row_colors <> None) ~model:model ~headers_visible:true ~reorderable:false ~width:285(* ~height:385*) ~packing:sw#add () in
+  let view = GTree.view ~rules_hint:(Oe_config.targetlist_alternating_row_colors <> None)
+      ~model:model ~headers_visible:true ~reorderable:false ~packing:sw#add () in
   let _  = view#misc#set_name "targetlist_treeview" in
   let _ = view#append_column vc in
   let _ = view#append_column vc_default in
@@ -50,13 +49,13 @@ class view ~target_list ~editor ~project ~page ?packing () =
   let bbox = GPack.button_box `HORIZONTAL (*~layout:`SPREAD*) ~packing:vbox#pack () in
   let b_add = GButton.button ~packing:bbox#add () in
   let _ = b_add#misc#set_tooltip_text "Create new run configuration" in
-  let _ = b_add#set_image (GMisc.image  ~pixbuf:(??? Icons.new_file) (*~stock:`NEW*) ~icon_size:`BUTTON ())#coerce in
+  let _ = b_add#set_image (Gtk_util.label_icon Icon_set.toolbar_new_file)#coerce in
   let b_remove = GButton.button ~packing:bbox#add () in
   let _ = b_remove#misc#set_tooltip_text "Delete selected run configurations" in
-  let _ = b_remove#set_image (Icons.create (??? Icons.delete_16))#coerce in
+  let _ = b_remove#set_image (Gtk_util.label_icon ~color:"Crimson" Icon_set.delete)#coerce in
   let b_run = GButton.button ~packing:bbox#add () in
   let _ = b_run#misc#set_tooltip_text "Run" in
-  let _ = b_run#set_image (Icons.create (??? Icons.start_16))#coerce in
+  let _ = b_run#set_image (Gtk_util.label_icon ~color:"forestgreen" Icon_set.toolbar_run)#coerce in
   object (self)
     inherit GObj.widget vbox#as_widget
 
@@ -103,7 +102,7 @@ class view ~target_list ~editor ~project ~page ?packing () =
 
     method private append rcs =
       List.iter begin fun rconf ->
-        GtkThread2.sync begin fun () ->
+        GtkThread.sync begin fun () ->
           let rconf = {rconf with Rconf.id = rconf.Rconf.id} in
           let row = model#append () in
           model#set ~row ~column:col_data rconf;
@@ -141,8 +140,8 @@ class view ~target_list ~editor ~project ~page ?packing () =
             rc.Rconf.name <- page#entry_name#text;
             model#set ~row ~column:col_name (self#markup rc);
       in
-      page#entry_name#connect#changed ~callback:update_rconf_name;
-      page#combo_bc#connect#changed ~callback:update_rconf_name;
+      page#entry_name#connect#changed ~callback:update_rconf_name |> ignore;
+      page#combo_bc#connect#changed ~callback:update_rconf_name |> ignore;
       (** b_add#connect#clicked *)
       let _ =
         ignore (b_add#connect#clicked ~callback:begin fun () ->

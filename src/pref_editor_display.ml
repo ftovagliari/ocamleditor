@@ -47,7 +47,12 @@ class pref_editor_display title ?packing () =
   let il_button_dashed             = GButton.color_button ~packing:(il_hbox#pack ~fill:false) () in
   let _                            = il_button_dashed#set_relief `NONE in
   let check_show_dot_leaders       = GButton.check_button ~label:"Show dot leaders" ~packing:box#pack () in
-  let check_code_folding           = GButton.check_button ~label:"Enable code folding" ~packing:box#pack () in
+  let cf_vbox                      = GPack.vbox ~spacing:3 ~packing:box#pack () in
+  let check_code_folding           = GButton.check_button ~label:"Enable code folding" ~packing:cf_vbox#pack () in
+  let cf_align                     = GBin.alignment ~padding:(0, 0, indent, 0) ~packing:cf_vbox#add () in
+  let cf_hbox                      = GPack.hbox ~spacing:5 ~packing:cf_align#add () in
+  let _                            = GMisc.label ~text:"Style:" ~packing:cf_hbox#pack () in
+  let combo_code_folding_style, _  = GEdit.combo_box_text ~strings:["Line"; "Ellipsis"] ~packing:cf_hbox#pack () in
   let check_global_gutter          = GButton.check_button ~label:"Show global gutter" ~packing:box#pack () in
   let rm_vbox                      = GPack.vbox ~spacing:5 ~packing:box#pack () in
   let hbox                         = GPack.hbox ~spacing:5 ~packing:rm_vbox#pack () in
@@ -90,6 +95,9 @@ class pref_editor_display title ?packing () =
       ignore (check_right_margin#connect#toggled ~callback:begin fun () ->
           rm_align#misc#set_sensitive check_right_margin#active
         end);
+      ignore (check_code_folding#connect#toggled ~callback:begin fun () ->
+          cf_align#misc#set_sensitive check_code_folding#active
+        end);
 
     method write pref =
       pref.editor_cursor_aspect_ratio <- (if check_thick_caret#active then 0.1 else 0.0);
@@ -106,6 +114,8 @@ class pref_editor_display title ?packing () =
       Preferences.Color.set_themed_color pref.editor_right_margin_color color;
       pref.editor_right_margin <- entry_right_margin#value_as_int;
       pref.editor_code_folding_enabled <- check_code_folding#active;
+      pref.editor_code_folding_style <-
+        (match combo_code_folding_style#active with 1 -> `ELLIPSIS | _ -> `LINE);
       pref.editor_show_global_gutter <- check_global_gutter#active;
       let color = mo_button#color |> ColorOps.name_of_gdk in
       pref.editor_mark_occurrences_enabled <- check_mark_occurrences#active;
@@ -126,7 +136,10 @@ class pref_editor_display title ?packing () =
       check_right_margin#set_active enabled;
       entry_right_margin#set_value (float pref.editor_right_margin);
       (`NAME ??(pref.editor_right_margin_color)) |> GDraw.color |> rm_button#set_color;
+      check_code_folding#set_active (not pref.editor_code_folding_enabled);
       check_code_folding#set_active (pref.editor_code_folding_enabled);
+      combo_code_folding_style#set_active
+        (match pref.editor_code_folding_style with `LINE -> 0 | `ELLIPSIS -> 1);
       check_global_gutter#set_active (pref.editor_show_global_gutter);
       check_mark_occurrences#set_active (not pref.editor_mark_occurrences_enabled);
       check_mark_occurrences#set_active (pref.editor_mark_occurrences_enabled);
