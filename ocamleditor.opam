@@ -25,6 +25,7 @@ depends: [
   "odoc-parser"
   "ocamlfind"
   "lablgtk3"
+  "cairo2"
   "ocp-indent"
   "ocp-index"
   "xml-light" {>= "2.5"}

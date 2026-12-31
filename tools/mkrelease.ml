@@ -45,7 +45,7 @@ let mkrelease () =
     kprintf remove_file "%s%s" package suffix;
     kprintf run "mkdir %s" path;
     kprintf run "cp -r %s/src %s/icons %s/tools %s" name name name path;
-    kprintf run "cp %s/README %s/NEWS %s/COPYING %s/%s.project %s/ocamleditor.nsi %s/build.ml %s/header %s/VERSION %s"
+    kprintf run "cp %s/README.md %s/NEWS %s/COPYING %s/%s.project %s/ocamleditor.nsi %s/build.ml %s/header %s/VERSION %s"
       name name name name name name name name name path;
     let cwd = Sys.getcwd() in
     pushd (Filename.dirname path);

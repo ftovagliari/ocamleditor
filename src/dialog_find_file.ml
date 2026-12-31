@@ -28,7 +28,7 @@ open Preferences
 let filter =
   let include_filenames =
     List.map (!~~)
-      ["README"; "INSTALL"; "NEWS"; "BUGS"; "CONTRIB"; "Makefile"; "TODO"; "AUTHORS"; "ChangeLog"; "META"; "ocamleditor_opam"]
+      ["README"; "README[.]md"; "INSTALL"; "NEWS"; "BUGS"; "CONTRIB"; "Makefile"; "TODO"; "AUTHORS"; "ChangeLog"; "META"; "ocamleditor_opam"]
   in
   fun filename ->
     filename ^^^ ".ml"  ||
