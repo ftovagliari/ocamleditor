@@ -551,11 +551,15 @@ class view ~project ~target_list ?packing () =
       check_inline#misc#set_sensitive target.opt;
       entry_inline#misc#set_sensitive (target.opt && check_inline#active);
 
+    method private update_deps_label () =
+      let n = List.length (widget_deps#get ()) in
+      let sup = if n = 0 then "<sup><span alpha='1%'>0</span></sup>" else sprintf "<sup>%d</sup>" n in
+      label_tg_deps#set_label (sprintf "Target Dependencies %s" sup)
+
     method private update update_func () =
       Gaux.may target ~f:begin fun tg ->
         update_func tg;
-        let sup = if tg.dependencies = [] then "<sup><span alpha='1%'>0</span></sup>" else sprintf "<sup>%d</sup>" (List.length tg.dependencies) in
-        label_tg_deps#set_label (sprintf "Target Dependencies %s" sup);
+        self#update_deps_label ();
         build_settings_vbox#misc#set_sensitive (tg.target_type <> External && not tg.readonly);
         check_is_fl_package#misc#set_sensitive (tg.target_type <> External && not tg.readonly);
         target_vbox#misc#set_sensitive (not tg.readonly);
@@ -569,6 +573,7 @@ class view ~project ~target_list ?packing () =
       signals_enabled <- false;
       target <- Some tg;
       widget_deps#set tg;
+      self#update_deps_label ();
       entry_name#set_text tg.name;
       entry_descr#set_text tg.descr;
       combo_comp#set_active (match tg.byt, tg.opt with

@@ -641,7 +641,7 @@ class page ?file ~project ~offset ~editor () =
 
     method destroy_outline () =
       Option.iter begin fun (view : Outline.view) ->
-        outline_view_signal |> Option.iter (GtkSignal.disconnect view#as_widget);
+        outline_view_signal |> Option.iter view#connect#disconnect;
         view#destroy ()
       end outline_view;
       outline_view <- None;
