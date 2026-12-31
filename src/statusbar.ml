@@ -317,11 +317,20 @@ class widget ?packing () =
   (*let context_flash = statusbar#new_context ~name:"flash-messages" in*)
   object (self)
     inherit GObj.widget ebox#as_widget
+    val mutable style_set_connected = false
     initializer
       ebox#set_visible_window false;
-      self#set_custom_style();
-      ebox#misc#toplevel#misc#connect#after#style_set
-        ~callback:(fun () -> Gmisclib.Idle.add ~prio:300 self#set_custom_style) |> ignore
+      ebox#misc#connect#after#realize ~callback:begin fun () ->
+        self#set_custom_style();
+        if not style_set_connected then begin
+          let toplevel = ebox#misc#toplevel in
+          if toplevel#get_oid <> ebox#get_oid then begin
+            style_set_connected <- true;
+            toplevel#misc#connect#after#style_set
+              ~callback:(fun () -> Gmisclib.Idle.add ~prio:300 self#set_custom_style) |> ignore
+          end
+        end
+      end |> ignore
 
     method pack_editorbar (bar : editorbar) =
       if editorbar_placeholder#children <> [] then
@@ -337,7 +346,9 @@ class widget ?packing () =
          set by [modify_bg] back into [style#light], making the bar lighter at every "style_set"
          (e.g. each time the window gets or loses the focus). *)
       let base = ebox#misc#toplevel in
-      ebox#misc#modify_bg [`NORMAL, `COLOR (base#misc#style#light `NORMAL)];
-      ebox#misc#modify_fg [`NORMAL, `COLOR (base#misc#style#fg `NORMAL)];
+      if base#get_oid <> ebox#get_oid then begin
+        ebox#misc#modify_bg [`NORMAL, `COLOR (base#misc#style#light `NORMAL)];
+        ebox#misc#modify_fg [`NORMAL, `COLOR (base#misc#style#fg `NORMAL)];
+      end
   end
 
